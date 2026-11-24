@@ -43,7 +43,7 @@ $CLI -p /tmp/my-song scene add --track Piano --name Verse
 1. The human opens the GUI on the project and opens the piano roll on the exact track/scene (for example `Piano / Melody`).
 2. Run **one** CLI mutation per step and check `"ok": true`.
 3. The watcher applies the new `.mid` within ~100 ms. No restart or import is needed.
-4. Each detected external note change becomes one undo snapshot. If a step is wrong, tell the human to press `Ctrl+Z` in the piano roll: it restores the previous notes and writes them back to the `.mid`. `Ctrl+Y` or `Ctrl+Shift+Z` redoes.
+4. Each detected external note change becomes one undo snapshot. If a step is wrong, tell the human to press `Ctrl+Z` in the piano roll: it restores the previous notes and the scene's bpm/ppq, then writes them back to the `.mid`. `Ctrl+Y` or `Ctrl+Shift+Z` redoes.
 5. One CLI call per step gives the human one visible change and one undo step. Do not batch unrelated edits when they are watching. Writes landing inside the same 100 ms poll can coalesce.
 
 ### Batch loop (app is closed)
@@ -178,8 +178,8 @@ Branch on `error.code`, not on the message: `LOCK_BUSY` text may be localized. `
 - **Numeric names need `@`:** `--track 2` is the third track; `--track @2` is the track named `"2"`. Same for scenes.
 - **One step per call in live mode:** the human sees each call as one change and one undo step; rapid writes can coalesce into one 100 ms observation.
 - **Check `"ok": true`:** a successful process exit still requires inspecting the JSON; `changed:false` means the content was already identical.
-- **Undo is in-memory and editor-scoped:** `Ctrl+Z`/`Ctrl+Y` only work while the piano roll is open on that scene. Closing the editor/app loses history. App-closed CLI edits cannot be undone from the GUI; capture `notes get` or a backup first.
-- **Same-scene concurrency is last-writer-wins:** the lock prevents torn/lost whole writes, not content merges. Do not race a human editing the same scene.
+- **Undo is in-memory and editor-scoped:** `Ctrl+Z`/`Ctrl+Y` only work while the piano roll is open on that scene and snapshot notes plus bpm/ppq. Closing the editor/app loses history; changing the open scene's `file` closes the editor instead of carrying history to another file. App-closed CLI edits cannot be undone from the GUI; capture `notes get` or a backup first.
+- **Concurrent edits:** the GUI three-way merges non-overlapping `project.json` edits (e.g. you add a scene while the human tweaks a volume). A true structural conflict keeps the external version and shows an error. For notes, an unobserved external write wins over a human save and the human's edit becomes an undo step. Two writes to the exact same file still resolve last-writer-wins at the file level — avoid racing a human on the same scene.
 - **Drum channel:** track index 9 is GM channel 10. Its `program` must be 0..=8; there are at most 16 tracks.
 - **Tempo is preserved but MIDI-quantized:** omit `--bpm`/`--ppq` to keep the scene tempo. Writing `--bpm 90` returns 90.0 immediately, but a later `notes get` may show `89.999955...` because tempo is stored as integer microseconds.
 - **Do not hand-edit `.mid` while the GUI runs:** use the CLI so each change is a clean external step and undo stays coherent.

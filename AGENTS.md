@@ -169,7 +169,8 @@ Malformed MIDI is `IO`. Missing project materializes as `NOT_FOUND` for `notes *
 
 - `MIHRAY_PROJECT` — default project path when `-p/--project` is absent. Empty means `./project.json`. It is not used by the GUI (the GUI takes its path as its first argument).
 - `MIHRAY_LOCK_TIMEOUT_MS` — lock wait for CLI mutations, in milliseconds. Default `5000`; unparsable values also fall back to `5000`. The CLI polls every 10 ms and returns `LOCK_BUSY` (exit 5) on timeout. `info` and `notes get` are lock-free.
-- `.mihray.lock` lives next to `project.json` and is auto-created (zero bytes). Mutating CLI commands hold it for the whole read-modify-write; the GUI tries to acquire it with a 500 ms timeout while saving the project/editor. The lock prevents concurrent writers from tearing/losing whole writes; it does **not** merge simultaneous edits to the same scene. Treat same-scene human+agent writes as last-writer-wins. Do not delete or rename the lock file while a process is running.
+- `MIHRAY_FONT` — GUI-only optional path to a `.ttf`/`.ttc` CJK font (the GUI otherwise tries Noto Sans CJK / WenQuanYi). Not used by the CLI.
+- `.mihray.lock` lives next to `project.json` and is auto-created (zero bytes). Mutating CLI commands hold it for the whole read-modify-write; the GUI tries to acquire it with a 500 ms timeout while saving the project/editor. The lock prevents concurrent writers from tearing whole files and gives the GUI a consistent snapshot to merge from. The GUI three-way merges non-overlapping `project.json` edits (mixer/name/scene changes from both sides are kept); a true structural conflict keeps the external version and shows an error. Scene note writes are different: if the GUI has not yet observed a CLI write and you save, the external notes win and your in-app edit becomes an undo step (`Ctrl+Z` restores it). Writes to the same file still end last-writer-wins at the OS level. Do not delete or rename the lock file while a process is running.
 
 ## Worked example A — melody plus C–G–Am–F arpeggio (run-verified)
 
@@ -263,10 +264,10 @@ Summary of that `info`: `loop: true`; track 0 `Piano` program 0, scene `Verse` (
    ./target/debug/mihray-cli -p /tmp/mihray-arpeggio notes add --track Piano --scene Melody --notes '[{"key":72,"velocity":80,"start":0,"length":0.5}]'
    ```
 3. The watcher notices the new `.mid` within ~100 ms; the piano roll updates in place with the external notes. No restart, re-import, or file-open step is needed. `info`/`notes get` can be used between steps to check state.
-4. Each detected external note change becomes one in-app undo snapshot; with one CLI call per step, each call is one undo step. If a step is wrong, `Ctrl+Z` in the piano roll restores the previous note list and immediately writes it back to the `.mid`; `Ctrl+Y` (or `Ctrl+Shift+Z`) redoes. `Ctrl+Z`/`Ctrl+Y` are ignored while a text field has focus.
+4. Each detected external note change becomes one in-app undo snapshot; with one CLI call per step, each call is one undo step. If a step is wrong, `Ctrl+Z` in the piano roll restores the previous notes **and the scene's bpm/ppq**, and immediately writes them back to the `.mid`; `Ctrl+Y` (or `Ctrl+Shift+Z`) redoes. `Ctrl+Z`/`Ctrl+Y` are ignored while a text field has focus.
 5. Split edits into more calls if the human needs finer visibility/undo granularity (e.g. add the melody first, then one call per chord). A single call with many notes appears atomically. Multiple writes that land inside the same 100 ms poll coalesce into one observed change/undo step.
 
-The project.json watcher also reloads track/scene/mixer changes while the editor is open; if the edited scene still exists, the editor is retargeted by track/scene index. Deleting the scene from `project.json` closes the editor.
+The project.json watcher also reloads track/scene/mixer changes while the editor is open; if the edited scene still exists, the editor is retargeted by track/scene index. Deleting the scene, or changing that scene's `file`, closes the editor (undo history is tied to the source `.mid`).
 
 ## Agent-closed (batch) workflow
 
@@ -278,8 +279,8 @@ The project.json watcher also reloads track/scene/mixer changes while the editor
 ## Limitations and pitfalls
 
 - **Beats vs seconds:** all note `start`/`length` values are beats. `scene start` and `info duration` are seconds. Do not write seconds into notes.
-- **Undo needs the piano roll open:** undo/redo history is in memory inside the editor (`HISTORY_LIMIT` 100). Closing the editor/app discards it. CLI edits made while the app is closed cannot be undone with `Ctrl+Z`.
-- **No merge:** the lock serializes writers but does not merge content. If a human and an agent write the same scene at the same time, the last writer wins. The lock protects against torn or lost whole-file writes, not against stale in-memory editor state.
+- **Undo needs the piano roll open:** undo/redo history is in memory inside the editor (`HISTORY_LIMIT` 100) and snapshots notes plus bpm/ppq. Closing the editor/app discards it. CLI edits made while the app is closed cannot be undone with `Ctrl+Z`. Changing the open scene's `file` closes the editor rather than carrying history to a different file.
+- **Concurrent edits:** the GUI three-way merges non-overlapping `project.json` changes (for example: the agent adds a scene while the human tweaks a volume). A true structural conflict keeps the external version and displays an error. For scene notes, an unobserved external write wins over a human save and the human's edit is pushed onto the undo stack, so `Ctrl+Z` restores it. Two writes to the exact same file still resolve last-writer-wins at the file level.
 - **Numerical names need `@`:** `--track 2` is index 2; `--track @2` is the name `"2"`. The same rule applies to scenes.
 - **Drum channel:** track index 9 is GM channel 10 (drums). `--program` there must be 0..=8; values 9..=127 are rejected with `VALIDATION`. There are at most 16 tracks.
 - **Tempo preservation has MIDI rounding:** `notes set/add` preserves existing bpm/ppq unless `--bpm`/`--ppq` is given, but MIDI tempo is stored in microseconds. For example, writing `--bpm 90` returns `bpm: 90.0` from that call, while a later `notes get` reports `bpm: 89.999955...` from the file. Treat the read-back value as authoritative and avoid rewriting tempo unless intended.
