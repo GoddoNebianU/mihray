@@ -52,6 +52,9 @@ pub fn validate_requirements(command: Command, opts: &Opts) -> Result<(), CliErr
                 ));
             }
         }
+        Command::Export => {
+            opts.require("output")?;
+        }
         Command::Info | Command::Schema | Command::TrackAdd => {}
     }
     Ok(())

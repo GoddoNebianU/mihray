@@ -6,9 +6,11 @@ use editor::{EditorAction, EditorState};
 use engine::{build_schedule, Engine, TrackState};
 use mihray::midi::{self, ParsedMidi};
 use mihray::project::{self, fingerprint, resolve, save, Fingerprint, Project, Scene, Track, MAX_TRACKS};
+use mihray::render::{self, AudioFormat, ExportOptions};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const ROW_HEIGHT: f32 = 44.0;
@@ -112,6 +114,11 @@ struct DawApp {
     editor: Option<EditorState>,
     pending_external: bool,
     fonts_installed: bool,
+    export_path: String,
+    export_format: AudioFormat,
+    export_job: Option<mpsc::Receiver<Result<render::RenderReport, String>>>,
+    export_status: Option<String>,
+    export_failed: bool,
 }
 
 impl DawApp {
@@ -141,6 +148,11 @@ impl DawApp {
             editor: None,
             pending_external: false,
             fonts_installed: false,
+            export_path: "export.wav".to_owned(),
+            export_format: AudioFormat::Wav,
+            export_job: None,
+            export_status: None,
+            export_failed: false,
         };
         app.project_fingerprint = fingerprint(&app.project_path);
         app.reload_midi();
@@ -611,6 +623,57 @@ impl DawApp {
             self.sync_editor_from_midi(&changed_paths);
         }
     }
+
+    fn start_export(&mut self) {
+        if self.export_job.is_some() {
+            return;
+        }
+        let mut output = resolve(&self.project_path, &self.export_path);
+        output.set_extension(self.export_format.extension());
+        let options = ExportOptions {
+            output,
+            format: self.export_format,
+            start: 0.0,
+            end: None,
+            sample_rate: render::DEFAULT_SAMPLE_RATE,
+            tail_seconds: render::DEFAULT_TAIL_SECONDS,
+        };
+        let project_path = self.project_path.clone();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(render::export_project(&project_path, &options));
+        });
+        self.export_job = Some(receiver);
+        self.export_status = Some("导出中…".to_owned());
+        self.export_failed = false;
+        self.error = None;
+    }
+
+    fn poll_export(&mut self) {
+        let Some(receiver) = self.export_job.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(report)) => {
+                self.export_status = Some(format!("已导出 {:.2}s", report.duration));
+                self.export_failed = false;
+                self.error = None;
+            }
+            Ok(Err(error)) => {
+                self.export_status = Some("导出失败".to_owned());
+                self.export_failed = true;
+                self.error = Some(error);
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                self.export_job = Some(receiver);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.export_status = Some("导出失败".to_owned());
+                self.export_failed = true;
+                self.error = Some("导出线程意外结束".to_owned());
+            }
+        }
+    }
 }
 
 fn schedule_relevant_changed(old: &Project, new: &Project) -> bool {
@@ -779,6 +842,7 @@ impl eframe::App for DawApp {
             self.fonts_installed = true;
             install_cjk_font(&ctx);
         }
+        self.poll_export();
         self.watch();
         if self.engine.is_playing() {
             ctx.request_repaint();
@@ -827,12 +891,34 @@ impl eframe::App for DawApp {
                 ui.label("SoundFont:");
                 let mut soundfont = self.project.soundfont.clone();
                 let edited = ui
-                    .add(egui::TextEdit::singleline(&mut soundfont).desired_width(420.0))
+                    .add(egui::TextEdit::singleline(&mut soundfont).desired_width(300.0))
                     .changed();
                 if ui.button("Apply").clicked() || (edited && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
                     self.project.soundfont = soundfont;
                     self.apply_soundfont_if_changed();
                     self.persist();
+                }
+                ui.separator();
+                ui.label("Export:");
+                ui.add(egui::TextEdit::singleline(&mut self.export_path).desired_width(220.0));
+                egui::ComboBox::from_id_salt("export-format")
+                    .selected_text(self.export_format.label())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.export_format, AudioFormat::Wav, "WAV");
+                        ui.selectable_value(&mut self.export_format, AudioFormat::Mp3, "MP3");
+                    });
+                if ui
+                    .add_enabled(self.export_job.is_none(), egui::Button::new("Export"))
+                    .clicked()
+                {
+                    self.start_export();
+                }
+                if let Some(status) = &self.export_status {
+                    if self.export_failed {
+                        ui.colored_label(Color32::from_rgb(255, 120, 120), status);
+                    } else {
+                        ui.label(status);
+                    }
                 }
             });
             if let Some(error) = &self.error {

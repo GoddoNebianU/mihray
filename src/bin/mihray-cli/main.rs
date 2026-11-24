@@ -1,4 +1,5 @@
 mod args;
+mod cmd_export;
 mod cmd_info;
 mod cmd_notes;
 mod cmd_project;
@@ -54,6 +55,7 @@ fn dispatch(invocation: &Invocation) -> Result<Value, CliError> {
         Command::TrackAdd => cmd_track::add(invocation),
         Command::TrackSet => cmd_track::set(invocation),
         Command::ProjectSet => cmd_project::set(invocation),
+        Command::Export => cmd_export::run(invocation),
     }
 }
 

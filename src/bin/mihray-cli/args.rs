@@ -21,6 +21,7 @@ pub enum Command {
     TrackAdd,
     TrackSet,
     ProjectSet,
+    Export,
 }
 
 impl Command {
@@ -38,6 +39,7 @@ impl Command {
             Self::TrackAdd => "track.add",
             Self::TrackSet => "track.set",
             Self::ProjectSet => "project.set",
+            Self::Export => "export",
         }
     }
 
@@ -54,6 +56,7 @@ impl Command {
             Self::TrackAdd => &["name", "program", "volume", "muted"],
             Self::TrackSet => &["track", "name", "program", "volume", "muted"],
             Self::ProjectSet => &["loop", "soundfont"],
+            Self::Export => &["output", "format", "start", "end", "sample-rate"],
         }
     }
 }
@@ -210,6 +213,10 @@ fn resolve_command(words: &[String]) -> Result<Command, CliError> {
             ("set", Command::TrackSet),
         ])?,
         "project" => resolve_two(words, "project", &[("set", Command::ProjectSet)])?,
+        "export" => {
+            expect_len(words, 1)?;
+            Command::Export
+        }
         other => return Err(CliError::usage(format!("unknown command {other:?}"))),
     };
     Ok(command)

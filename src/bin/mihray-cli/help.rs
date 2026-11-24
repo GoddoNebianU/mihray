@@ -60,6 +60,15 @@ COMMANDS
   project set [--loop BOOL] [--soundfont PATH]
       Update project settings (at least one flag).
 
+  export --output <PATH> [--format wav|mp3] [--start S] [--end S]
+         [--sample-rate HZ]
+      Render the whole timeline to WAV (native) or MP3 (via ffmpeg).
+      --format defaults to the output extension, otherwise WAV. A given
+      --format that conflicts with a .wav/.mp3 output is VALIDATION; other
+      or missing extensions are replaced with the chosen format's.
+      --start defaults to 0, --end to the timeline end, --sample-rate to
+      44100. Missing project is NOT_FOUND; render/write/ffmpeg errors are IO.
+
 SELECTORS
   <SEL> is one of:
     <decimal>  0-based index, e.g. 0 or 12

@@ -41,7 +41,20 @@ pub fn run() -> Result<Value, CliError> {
             "scene set": "--track <SEL> --scene <SEL> [--name NAME] [--file PATH] [--start SECONDS]",
             "track add": "[--name NAME] [--program N] [--volume F] [--muted BOOL]",
             "track set": "--track <SEL> [--name NAME] [--program N] [--volume F] [--muted BOOL]",
-            "project set": "[--loop BOOL] [--soundfont PATH]"
+            "project set": "[--loop BOOL] [--soundfont PATH]",
+            "export": "--output <PATH> [--format wav|mp3] [--start S] [--end S] [--sample-rate HZ]"
+        },
+        "export": {
+            "output": "required path; extension inferred or rewritten to the format",
+            "format": "wav or mp3; defaults to the output extension, otherwise wav",
+            "start": "timeline start in seconds (default 0)",
+            "end": "timeline end in seconds (default: timeline end)",
+            "sample_rate": "integer 8000..=192000 (default 44100)",
+            "tail_seconds": "release tail rendered after the musical part (default 2.0)",
+            "formats": {
+                "wav": "native 16-bit PCM stereo, no external tools",
+                "mp3": "requires ffmpeg with libmp3lame"
+            }
         },
         "exit_codes": {
             "USAGE": 2,
