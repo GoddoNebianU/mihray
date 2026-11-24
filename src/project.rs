@@ -115,6 +115,18 @@ pub fn resolve(project_path: &Path, file: &str) -> PathBuf {
     }
 }
 
+/// 生成工程 `midi/` 目录下唯一的场景文件相对路径。
+/// `attempt` 为 0 时使用基名，大于 0 时追加 `_{attempt + 1}` 后缀以避免冲突。
+#[allow(dead_code)]
+pub fn scene_file_name(track: usize, scene: usize, attempt: usize) -> String {
+    let base = format!("midi/track{:02}_scene{:02}", track + 1, scene + 1);
+    if attempt == 0 {
+        format!("{base}.mid")
+    } else {
+        format!("{base}_{}.mid", attempt + 1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +158,23 @@ mod tests {
             dir.join("midi/drums.mid")
         );
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn scene_file_names_are_unique() {
+        let names: Vec<String> = (0..=3)
+            .map(|attempt| scene_file_name(0, 0, attempt))
+            .collect();
+        let unique: std::collections::HashSet<&String> = names.iter().collect();
+        assert_eq!(unique.len(), names.len());
+        for name in &names {
+            assert!(name.starts_with("midi/"), "unexpected prefix: {name}");
+            assert!(name.ends_with(".mid"), "unexpected suffix: {name}");
+        }
+        assert_eq!(names[0], "midi/track01_scene01.mid");
+        assert_eq!(names[1], "midi/track01_scene01_2.mid");
+        assert!(names[2].ends_with("_3.mid"));
+        assert_eq!(scene_file_name(9, 11, 0), "midi/track10_scene12.mid");
     }
 
     #[test]

@@ -168,8 +168,8 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<ParsedMidi, String> {
 
         for event in track {
             tick += event.delta.as_int() as u64;
-            match event.kind {
-                TrackEventKind::Midi { message, .. } => match message {
+            if let TrackEventKind::Midi { message, .. } = event.kind {
+                match message {
                     MidiMessage::NoteOn { key, vel } => {
                         let key = key.as_int();
                         let velocity = vel.as_int();
@@ -215,8 +215,7 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<ParsedMidi, String> {
                         });
                     }
                     _ => {}
-                },
-                _ => {}
+                }
             }
         }
 
@@ -343,7 +342,7 @@ pub fn write_notes(
     } else {
         DEFAULT_BPM
     };
-    let ppq = ppq.max(1).min(0x7FFF);
+    let ppq = ppq.clamp(1, 0x7FFF);
 
     let mut items: Vec<(u64, u8, TrackEventKind<'static>)> = Vec::new();
     let tempo_usec = (60_000_000.0 / bpm).round().clamp(1.0, 0x00FF_FFFF as f64) as u32;
@@ -502,6 +501,27 @@ mod tests {
         assert!((parsed.notes[1].length - 0.5).abs() < 1e-6);
         assert_eq!(parsed.bpm, 120.0);
         assert_eq!(parsed.ppq, 480);
+    }
+
+    #[test]
+    fn empty_note_set_round_trips() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "mihray-midi-empty-{}-{}.mid",
+            std::process::id(),
+            nanos
+        ));
+        write_notes(&path, &[], 120.0, 480).unwrap();
+        let parsed = parse_file(&path).unwrap();
+        fs::remove_file(&path).ok();
+        assert!(parsed.notes.is_empty());
+        assert!(parsed.events.is_empty());
+        assert!((parsed.bpm - 120.0).abs() < 1e-9);
+        assert_eq!(parsed.ppq, 480);
+        assert!(parsed.duration < 0.1);
     }
 
     #[test]
