@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 pub const DEFAULT_SOUNDFONT: &str = "/usr/share/soundfonts/FluidR3_GM.sf2";
 pub const MAX_TRACKS: usize = 16;
@@ -115,9 +115,100 @@ pub fn resolve(project_path: &Path, file: &str) -> PathBuf {
     }
 }
 
+/// 工程锁文件路径，放在工程目录下，便于同目录多进程互斥。
+pub fn lock_path(project_path: &Path) -> PathBuf {
+    project_dir(project_path).join(".mihray.lock")
+}
+
+/// 递归创建 `path` 的父目录；父目录为空（相对文件名）时不做任何事。
+pub fn ensure_parent_dir(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("创建目录 {} 失败: {e}", parent.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn open_lock_file(project_path: &Path) -> Result<fs::File, String> {
+    let path = lock_path(project_path);
+    ensure_parent_dir(&path)?;
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|e| format!("打开工程锁 {} 失败: {e}", path.display()))
+}
+
+/// 工程级互斥锁。持有期间其他进程无法取得同一工程的锁。
+pub struct ProjectLock {
+    file: fs::File,
+}
+
+impl ProjectLock {
+    /// 阻塞直到拿到项目锁。
+    pub fn acquire(project_path: &Path) -> Result<Self, String> {
+        let file = open_lock_file(project_path)?;
+        file.lock().map_err(|e| {
+            format!(
+                "锁定工程 {} 失败: {e}",
+                lock_path(project_path).display()
+            )
+        })?;
+        Ok(Self { file })
+    }
+
+    /// 非阻塞；被占用时 Ok(None)。
+    pub fn try_acquire(project_path: &Path) -> Result<Option<Self>, String> {
+        let file = open_lock_file(project_path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self { file })),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => Err(format!(
+                "锁定工程 {} 失败: {e}",
+                lock_path(project_path).display()
+            )),
+        }
+    }
+
+    /// 最多等待 `timeout`；超时返回占用错误。
+    pub fn acquire_timeout(project_path: &Path, timeout: Duration) -> Result<Self, String> {
+        let file = open_lock_file(project_path)?;
+        let start = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { file }),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if start.elapsed() >= timeout {
+                        return Err(format!(
+                            "工程被占用: {}",
+                            lock_path(project_path).display()
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(std::fs::TryLockError::Error(e)) => {
+                    return Err(format!(
+                        "锁定工程 {} 失败: {e}",
+                        lock_path(project_path).display()
+                    ))
+                }
+            }
+        }
+    }
+}
+
+impl Drop for ProjectLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 /// 生成工程 `midi/` 目录下唯一的场景文件相对路径。
 /// `attempt` 为 0 时使用基名，大于 0 时追加 `_{attempt + 1}` 后缀以避免冲突。
-#[allow(dead_code)]
 pub fn scene_file_name(track: usize, scene: usize, attempt: usize) -> String {
     let base = format!("midi/track{:02}_scene{:02}", track + 1, scene + 1);
     if attempt == 0 {
@@ -184,5 +275,62 @@ mod tests {
         assert_eq!(project.tracks[0].program, 0);
         assert!((project.tracks[0].volume - 0.8).abs() < f32::EPSILON);
         assert!(project.tracks[0].scenes.is_empty());
+    }
+
+    fn unique_lock_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mihray-lock-{}-{}-{}",
+            std::process::id(),
+            nanos,
+            tag
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn lock_second_handle_is_busy() {
+        let dir = unique_lock_dir("busy");
+        let path = dir.join("project.json");
+        let first = ProjectLock::acquire(&path).unwrap();
+        assert!(ProjectLock::try_acquire(&path).unwrap().is_none());
+        drop(first);
+        assert!(ProjectLock::try_acquire(&path).unwrap().is_some());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn lock_timeout_reports_busy() {
+        let dir = unique_lock_dir("timeout");
+        let path = dir.join("project.json");
+        let _first = ProjectLock::acquire(&path).unwrap();
+        match ProjectLock::acquire_timeout(&path, std::time::Duration::from_millis(40)) {
+            Ok(_) => panic!("expected busy timeout error"),
+            Err(err) => assert!(err.starts_with("工程被占用"), "{err}"),
+        }
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn lock_path_is_next_to_project() {
+        let path = Path::new("/tmp/some-project/project.json");
+        assert_eq!(
+            lock_path(path),
+            PathBuf::from("/tmp/some-project/.mihray.lock")
+        );
+    }
+
+    #[test]
+    fn ensure_parent_dir_creates_nested_dirs() {
+        let dir = unique_lock_dir("parent");
+        let nested = dir.join("a/b/c");
+        let file = nested.join("x.mid");
+        ensure_parent_dir(&file).unwrap();
+        assert!(nested.is_dir());
+        fs::remove_dir_all(dir).ok();
     }
 }

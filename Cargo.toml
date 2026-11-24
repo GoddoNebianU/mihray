@@ -9,3 +9,11 @@ eframe = "0.35.0"
 midly = "0.5.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[lib]
+name = "mihray"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mihray"
+path = "src/main.rs"

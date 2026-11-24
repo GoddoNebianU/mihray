@@ -1,4 +1,4 @@
-use crate::midi::MidiNote;
+use mihray::midi::MidiNote;
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2,
 };

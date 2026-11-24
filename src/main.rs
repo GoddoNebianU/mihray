@@ -1,13 +1,11 @@
 mod editor;
 mod engine;
-mod midi;
-mod project;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Sense, Vec2};
 use editor::{EditorAction, EditorState};
 use engine::{build_schedule, Engine, TrackState};
-use midi::ParsedMidi;
-use project::{fingerprint, resolve, save, Fingerprint, Project, Scene, Track, MAX_TRACKS};
+use mihray::midi::{self, ParsedMidi};
+use mihray::project::{self, fingerprint, resolve, save, Fingerprint, Project, Scene, Track, MAX_TRACKS};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;

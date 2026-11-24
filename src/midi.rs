@@ -404,6 +404,7 @@ pub fn write_notes(
         header: Header::new(Format::SingleTrack, Timing::Metrical(u15::from(ppq))),
         tracks: vec![track],
     };
+    crate::project::ensure_parent_dir(path)?;
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -533,5 +534,25 @@ mod tests {
         let events = events_from_notes(&notes, 120.0);
         assert_eq!(events[1].event, NoteEvent::NoteOff { key: 60 });
         assert_eq!(events[2].event, NoteEvent::NoteOn { key: 60, velocity: 90 });
+    }
+
+    #[test]
+    fn write_notes_creates_missing_parent_dirs() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mihray-midi-parent-{}-{}",
+            std::process::id(),
+            nanos
+        ));
+        let path = dir.join("midi/sub/x.mid");
+        let notes = vec![MidiNote { key: 60, velocity: 100, start: 0.0, length: 1.0 }];
+        write_notes(&path, &notes, 120.0, 480).unwrap();
+        let parsed = parse_file(&path).unwrap();
+        fs::remove_dir_all(&dir).ok();
+        assert_eq!(parsed.notes.len(), 1);
+        assert_eq!(parsed.notes[0].key, 60);
     }
 }

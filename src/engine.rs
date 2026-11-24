@@ -1,4 +1,4 @@
-use crate::midi::{NoteEvent, ParsedMidi};
+use mihray::midi::{NoteEvent, ParsedMidi};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::ffi::{c_int, c_void, CString};
 use std::path::Path;
@@ -21,7 +21,7 @@ mod ffi {
         pub fn fluid_synth_noteon(synth: *mut c_void, chan: c_int, key: c_int, vel: c_int) -> c_int;
         pub fn fluid_synth_noteoff(synth: *mut c_void, chan: c_int, key: c_int) -> c_int;
         pub fn fluid_synth_cc(synth: *mut c_void, chan: c_int, ctrl: c_int, value: c_int) -> c_int;
-        pub fn fluid_synth_all_notes_off(synth: *mut c_void, chan: c_int) -> c_int;
+        pub fn fluid_synth_all_sounds_off(synth: *mut c_void, chan: c_int) -> c_int;
         pub fn fluid_synth_write_float(
             synth: *mut c_void,
             len: c_int,
@@ -98,14 +98,14 @@ impl Synth {
         }
     }
 
-    fn all_notes_off(&self, channel: Option<usize>) {
+    fn all_sounds_off(&self, channel: Option<usize>) {
         let channels = match channel {
             Some(ch) => ch..ch + 1,
             None => 0..16,
         };
         for ch in channels {
             unsafe {
-                ffi::fluid_synth_all_notes_off(self.ptr, ch as c_int);
+                ffi::fluid_synth_all_sounds_off(self.ptr, ch as c_int);
             }
         }
     }
@@ -270,7 +270,7 @@ impl Engine {
                                     state.position = state.duration;
                                     state.playing = false;
                                 }
-                                callback_synth.all_notes_off(None);
+                                callback_synth.all_sounds_off(None);
                             }
                         }
                     }
@@ -317,13 +317,14 @@ impl Engine {
             state.next_event = events_after(&state.events, state.position);
         }
         self.apply_tracks(&tracks);
-        self.synth.all_notes_off(None);
+        self.synth.all_sounds_off(None);
     }
 
     pub fn reload_soundfont(&self, path: &Path, tracks: &[TrackState]) -> Result<(), String> {
         self.synth.load_soundfont(path)?;
         self.state.lock().unwrap().tracks.clear();
         self.apply_tracks(tracks);
+        self.synth.all_sounds_off(None);
         Ok(())
     }
 
@@ -347,7 +348,7 @@ impl Engine {
                 self.synth.cc(channel, 7, volume);
             }
             if track.muted && !prev.is_some_and(|prev| prev.muted) {
-                self.synth.all_notes_off(Some(channel));
+                self.synth.all_sounds_off(Some(channel));
             }
         }
     }
@@ -363,12 +364,17 @@ impl Engine {
 
     pub fn pause(&self) {
         self.state.lock().unwrap().playing = false;
-        self.synth.all_notes_off(None);
+        self.synth.all_sounds_off(None);
     }
 
     pub fn stop(&self) {
-        self.seek(0.0);
-        self.state.lock().unwrap().playing = false;
+        {
+            let mut state = self.state.lock().unwrap();
+            state.playing = false;
+            state.position = 0.0;
+            state.next_event = 0;
+        }
+        self.synth.all_sounds_off(None);
     }
 
     pub fn toggle(&self) {
@@ -384,7 +390,7 @@ impl Engine {
         state.position = position.clamp(0.0, state.duration);
         state.next_event = events_after(&state.events, state.position);
         drop(state);
-        self.synth.all_notes_off(None);
+        self.synth.all_sounds_off(None);
     }
 
     pub fn set_loop(&self, enabled: bool) {
@@ -407,7 +413,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::midi::{TimedEvent, NoteEvent};
+    use mihray::midi::{TimedEvent, NoteEvent};
 
     #[test]
     fn schedule_offsets_scenes_and_sorts_overlaps() {
