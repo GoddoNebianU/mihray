@@ -178,7 +178,7 @@ pub fn build_schedule<'a>(
 }
 
 fn events_after(events: &[ScheduledEvent], position: f64) -> usize {
-    events.partition_point(|event| event.time <= position)
+    events.partition_point(|event| event.time < position)
 }
 
 pub struct Engine {
@@ -314,7 +314,6 @@ impl Engine {
             let mut state = self.state.lock().unwrap();
             state.events = events;
             state.duration = duration;
-            state.tracks = tracks.clone();
             state.next_event = events_after(&state.events, state.position);
         }
         self.apply_tracks(&tracks);
@@ -323,16 +322,31 @@ impl Engine {
 
     pub fn reload_soundfont(&self, path: &Path, tracks: &[TrackState]) -> Result<(), String> {
         self.synth.load_soundfont(path)?;
+        self.state.lock().unwrap().tracks.clear();
         self.apply_tracks(tracks);
         Ok(())
     }
 
-    fn apply_tracks(&self, tracks: &[TrackState]) {
+    pub fn apply_tracks(&self, tracks: &[TrackState]) {
+        // 持锁期间只读写缓存状态，FFI 调用必须在释放锁之后进行。
+        let previous = {
+            let mut state = self.state.lock().unwrap();
+            let previous = state.tracks.clone();
+            state.tracks = tracks.to_vec();
+            previous
+        };
         for (channel, track) in tracks.iter().take(16).enumerate() {
-            self.synth.program(channel, track.program);
+            let prev = previous.get(channel);
+            if prev.is_none_or(|prev| prev.program != track.program) {
+                self.synth.program(channel, track.program);
+            }
             let volume = (track.volume.clamp(0.0, 1.0) * 127.0).round() as u8;
-            self.synth.cc(channel, 7, volume);
-            if track.muted {
+            if prev.is_none_or(|prev| {
+                (prev.volume.clamp(0.0, 1.0) * 127.0).round() as u8 != volume
+            }) {
+                self.synth.cc(channel, 7, volume);
+            }
+            if track.muted && !prev.is_some_and(|prev| prev.muted) {
                 self.synth.all_notes_off(Some(channel));
             }
         }
@@ -428,9 +442,50 @@ mod tests {
             ScheduledEvent { time: 2.0, track: 0, event: NoteEvent::NoteOff { key: 60 } },
             ScheduledEvent { time: 3.0, track: 0, event: NoteEvent::NoteOn { key: 62, velocity: 100 } },
         ];
+        // 事件恰好落在 position 上时不应被跳过（time >= position）。
         assert_eq!(events_after(&events, 0.0), 0);
-        assert_eq!(events_after(&events, 1.0), 1);
+        assert_eq!(events_after(&events, 1.0), 0);
         assert_eq!(events_after(&events, 2.5), 2);
+        // 没有更晚的事件时返回长度。
         assert_eq!(events_after(&events, 9.0), 3);
+        // 略晚于 1.0 时跳过 1.0 的事件。
+        assert_eq!(events_after(&events, 1.0 + 1e-9), 1);
+    }
+
+    #[test]
+    fn seek_at_zero_keeps_first_note_on() {
+        let events = vec![
+            ScheduledEvent { time: 0.0, track: 0, event: NoteEvent::NoteOn { key: 60, velocity: 100 } },
+            ScheduledEvent { time: 1.0, track: 0, event: NoteEvent::NoteOff { key: 60 } },
+        ];
+        // Stop() -> seek(0.0) -> Play() 不能丢掉 t=0 的音符。
+        assert_eq!(events_after(&events, 0.0), 0);
+    }
+
+    #[test]
+    fn seek_between_events_skips_earlier() {
+        let events = vec![
+            ScheduledEvent { time: 1.0, track: 0, event: NoteEvent::NoteOn { key: 60, velocity: 100 } },
+            ScheduledEvent { time: 2.0, track: 0, event: NoteEvent::NoteOff { key: 60 } },
+        ];
+        assert_eq!(events_after(&events, 0.5), 0);
+        assert_eq!(events_after(&events, 1.0 + 1e-9), 1);
+    }
+
+    #[test]
+    #[ignore = "requires soundfont"]
+    fn synth_renders_audio() {
+        let synth = Synth::new(48_000.0).unwrap();
+        synth
+            .load_soundfont(Path::new("/usr/share/soundfonts/FluidR3_GM.sf2"))
+            .unwrap();
+        synth.program(0, 0);
+        synth.dispatch(0, &NoteEvent::NoteOn { key: 60, velocity: 100 });
+        let mut left = vec![0.0f32; 4800];
+        let mut right = vec![0.0f32; 4800];
+        synth.render(4800, &mut left, &mut right);
+        let rms = (left.iter().map(|s| s * s).sum::<f32>() / left.len() as f32).sqrt();
+        println!("RMS: {rms}");
+        assert!(rms > 1e-4, "RMS 过低: {rms}");
     }
 }
