@@ -17,3 +17,7 @@ path = "src/lib.rs"
 [[bin]]
 name = "mihray"
 path = "src/main.rs"
+
+[[bin]]
+name = "mihray-cli"
+path = "src/bin/mihray-cli/main.rs"
