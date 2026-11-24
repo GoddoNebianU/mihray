@@ -2,3 +2,5 @@
 /.omo/
 /.codegraph
 *.tmp
+/scripts/qa/artifacts/
+/.mihray.lock
