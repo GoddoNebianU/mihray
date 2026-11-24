@@ -6,6 +6,55 @@ use eframe::egui::{
 const KEY_HEIGHT: f32 = 16.0;
 const KEY_WIDTH: f32 = 58.0;
 const DEFAULT_NOTE_LENGTH: f64 = 1.0;
+const HISTORY_LIMIT: usize = 100;
+const PLAYHEAD_COLOR: Color32 = Color32::from_rgb(255, 90, 90);
+
+/// 音符列表的撤销/重做快照。只保存整份音符列表，避免记录增量。
+#[derive(Debug, Default)]
+struct History {
+    undo: Vec<Vec<MidiNote>>,
+    redo: Vec<Vec<MidiNote>>,
+}
+
+impl History {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// 在修改音符之前调用：压入旧快照，丢弃最旧的一项，并清空重做栈。
+    fn record(&mut self, snapshot: Vec<MidiNote>) {
+        self.undo.push(snapshot);
+        if self.undo.len() > HISTORY_LIMIT {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    /// 撤销：返回上一个快照，并把当前状态放入重做栈。
+    fn undo(&mut self, current: Vec<MidiNote>) -> Option<Vec<MidiNote>> {
+        let snapshot = self.undo.pop()?;
+        self.redo.push(current);
+        if self.redo.len() > HISTORY_LIMIT {
+            self.redo.remove(0);
+        }
+        Some(snapshot)
+    }
+
+    /// 重做：返回下一个快照，并把当前状态放回撤销栈（不清空重做栈）。
+    fn redo(&mut self, current: Vec<MidiNote>) -> Option<Vec<MidiNote>> {
+        let snapshot = self.redo.pop()?;
+        self.undo.push(current);
+        if self.undo.len() > HISTORY_LIMIT {
+            self.undo.remove(0);
+        }
+        Some(snapshot)
+    }
+
+    fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum DragMode {
@@ -18,6 +67,8 @@ struct DragState {
     index: usize,
     mode: DragMode,
     origin_x: f32,
+    origin_y: f32,
+    key: u8,
     start: f64,
     length: f64,
 }
@@ -34,6 +85,8 @@ pub struct EditorState {
     /// 吸附单位，单位是拍。0.25 = 十六分音符。
     pub snap: f64,
     drag: Option<DragState>,
+    drag_snapshot: Option<Vec<MidiNote>>,
+    history: History,
     color: Color32,
     initial_scroll_done: bool,
 }
@@ -66,6 +119,8 @@ impl EditorState {
             pixels_per_beat: 70.0,
             snap: 0.25,
             drag: None,
+            drag_snapshot: None,
+            history: History::new(),
             color,
             initial_scroll_done: false,
         }
@@ -73,6 +128,12 @@ impl EditorState {
 
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
+    }
+
+    #[allow(dead_code)] // 供后续外部 MIDI 重载集成任务调用。
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.drag_snapshot = None;
     }
 
     fn snap_value(&self, beats: f64) -> f64 {
@@ -84,8 +145,19 @@ impl EditorState {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui) -> EditorAction {
+        self.show_at(ui, 0.0, 0.0)
+    }
+
+    pub fn show_at(
+        &mut self,
+        ui: &mut egui::Ui,
+        position_seconds: f64,
+        scene_start_seconds: f64,
+    ) -> EditorAction {
         let mut action = EditorAction::default();
         let mut changed = false;
+
+        let beats = (position_seconds - scene_start_seconds) * self.bpm / 60.0;
 
         ui.horizontal(|ui| {
             ui.strong(&self.name);
@@ -119,27 +191,66 @@ impl EditorState {
             ui.label(format!("{:.1} BPM · {} PPQ · {} notes", self.bpm, self.ppq, self.notes.len()));
         });
 
+        let mut velocity_edit: Option<(usize, u8)> = None;
+        let mut velocity_snapshot = false;
         ui.horizontal(|ui| {
             ui.label("Click：新建音符 · 拖动：移动 · 拖右边缘：改长度 · Delete：删除");
             if let Some(index) = self.selected {
-                if let Some(note) = self.notes.get_mut(index) {
+                if let Some(note) = self.notes.get(index) {
                     let mut velocity = note.velocity as i32;
                     ui.separator();
                     ui.label(format!("Key {}", note.key));
-                    if ui
-                        .add(egui::Slider::new(&mut velocity, 1..=127).text("Velocity"))
-                        .changed()
-                    {
-                        note.velocity = velocity as u8;
-                        changed = true;
+                    let response =
+                        ui.add(egui::Slider::new(&mut velocity, 1..=127).text("Velocity"));
+                    if response.changed() {
+                        velocity_edit = Some((index, velocity as u8));
+                    }
+                    if response.drag_started() || (response.changed() && !response.dragged()) {
+                        velocity_snapshot = true;
                     }
                 }
             }
         });
+        if velocity_snapshot {
+            self.history.record(self.notes.clone());
+        }
+        if let Some((index, velocity)) = velocity_edit {
+            if let Some(note) = self.notes.get_mut(index) {
+                note.velocity = velocity;
+            }
+            changed = true;
+        }
+
+        if !ui.ctx().egui_wants_keyboard_input() {
+            let redo = ui.input_mut(|input| {
+                input.consume_key(
+                    egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+                    egui::Key::Z,
+                )
+            }) || ui.input_mut(|input| {
+                input.consume_key(egui::Modifiers::CTRL, egui::Key::Y)
+            });
+            if redo {
+                if let Some(snapshot) = self.history.redo(self.notes.clone()) {
+                    self.notes = snapshot;
+                    self.selected = None;
+                    changed = true;
+                }
+            } else if ui.input_mut(|input| {
+                input.consume_key(egui::Modifiers::CTRL, egui::Key::Z)
+            }) {
+                if let Some(snapshot) = self.history.undo(self.notes.clone()) {
+                    self.notes = snapshot;
+                    self.selected = None;
+                    changed = true;
+                }
+            }
+        }
 
         if !ui.ctx().egui_wants_keyboard_input() && ui.input(|input| input.key_pressed(egui::Key::Delete)) {
             if let Some(index) = self.selected.take() {
                 if index < self.notes.len() {
+                    self.history.record(self.notes.clone());
                     self.notes.remove(index);
                     changed = true;
                 }
@@ -177,16 +288,22 @@ impl EditorState {
                     let mut drag = self.drag.take();
                     let mut selected = self.selected;
                     let mut note_hit = false;
+                    let mut delete_request: Option<usize> = None;
 
-                    for (index, note) in self.notes.iter_mut().enumerate() {
+                    let note_count = self.notes.len();
+                    for index in 0..note_count {
+                        let (note_start, note_key, note_length, note_velocity) = {
+                            let note = &self.notes[index];
+                            (note.start, note.key, note.length, note.velocity)
+                        };
                         let note_rect = Rect::from_min_size(
                             Pos2::new(
-                                grid_rect.left() + note.start as f32 * pixels_per_beat,
+                                grid_rect.left() + note_start as f32 * pixels_per_beat,
                                 grid_rect.top()
-                                    + (127.0 - note.key.min(127) as f32) * KEY_HEIGHT,
+                                    + (127.0 - note_key.min(127) as f32) * KEY_HEIGHT,
                             ),
                             Vec2::new(
-                                (note.length as f32 * pixels_per_beat).max(4.0),
+                                (note_length as f32 * pixels_per_beat).max(4.0),
                                 KEY_HEIGHT - 1.0,
                             ),
                         );
@@ -197,7 +314,7 @@ impl EditorState {
 
                         let color = self
                             .color
-                            .gamma_multiply(0.65 + note.velocity as f32 / 127.0 * 0.55);
+                            .gamma_multiply(0.65 + note_velocity as f32 / 127.0 * 0.55);
                         ui.painter().rect_filled(note_rect, 2.0, color);
                         if selected == Some(index) {
                             ui.painter().rect_stroke(
@@ -218,6 +335,9 @@ impl EditorState {
                         if response.clicked() {
                             selected = Some(index);
                         }
+                        if response.secondary_clicked() {
+                            delete_request = Some(index);
+                        }
                         if response.drag_started() {
                             let position = response
                                 .interact_pointer_pos()
@@ -233,40 +353,61 @@ impl EditorState {
                                 index,
                                 mode,
                                 origin_x: position.x,
-                                start: note.start,
-                                length: note.length,
+                                origin_y: position.y,
+                                key: note_key,
+                                start: note_start,
+                                length: note_length,
                             });
+                            self.drag_snapshot = Some(self.notes.clone());
                         }
                         if response.dragged() {
-                            if let Some(drag) = drag {
-                                if drag.index == index {
+                            if let Some(current_drag) = drag {
+                                if current_drag.index == index {
                                     let position = response
                                         .interact_pointer_pos()
                                         .or(pointer)
                                         .unwrap_or(note_rect.center());
-                                    let delta = (position.x - drag.origin_x) as f64
+                                    let delta = (position.x - current_drag.origin_x) as f64
                                         / pixels_per_beat as f64;
-                                    match drag.mode {
+                                    let note = &mut self.notes[index];
+                                    match current_drag.mode {
                                         DragMode::Move => {
-                                            note.start = snap_floor(drag.start + delta, snap);
+                                            note.start = snap_floor(current_drag.start + delta, snap);
+                                            note.key = key_from_vertical_drag(
+                                                current_drag.key,
+                                                position.y - current_drag.origin_y,
+                                            );
                                         }
                                         DragMode::Resize => {
-                                            note.length = snap_ceil(drag.length + delta, snap);
+                                            note.length =
+                                                snap_ceil(current_drag.length + delta, snap);
                                         }
                                     }
                                 }
                             }
                         }
-                        if response.drag_stopped() {
-                            if drag.is_some_and(|drag| drag.index == index) {
-                                drag = None;
-                                changed = true;
+                        if response.drag_stopped()
+                            && drag.is_some_and(|current_drag| current_drag.index == index)
+                        {
+                            drag = None;
+                            if let Some(snapshot) = self.drag_snapshot.take() {
+                                self.history.record(snapshot);
                             }
+                            changed = true;
                         }
                     }
 
                     self.drag = drag;
                     self.selected = selected;
+
+                    if let Some(index) = delete_request {
+                        if index < self.notes.len() {
+                            self.history.record(self.notes.clone());
+                            self.notes.remove(index);
+                            self.selected = None;
+                            changed = true;
+                        }
+                    }
 
                     if grid_response.clicked() && !note_hit {
                         if let Some(position) = pointer {
@@ -276,6 +417,7 @@ impl EditorState {
                             let key = (127.0
                                 - ((position.y - grid_rect.top()) / KEY_HEIGHT).floor())
                                 .clamp(0.0, 127.0) as u8;
+                            self.history.record(self.notes.clone());
                             self.notes.push(MidiNote {
                                 key,
                                 velocity: 100,
@@ -285,6 +427,20 @@ impl EditorState {
                             self.selected = Some(self.notes.len() - 1);
                             changed = true;
                         }
+                    }
+
+                    if beats.is_finite()
+                        && beats >= 0.0
+                        && beats <= (grid_rect.width() / pixels_per_beat) as f64
+                    {
+                        let x = grid_rect.left() + beats as f32 * pixels_per_beat;
+                        ui.painter().with_clip_rect(grid_rect).line_segment(
+                            [
+                                Pos2::new(x, grid_rect.top()),
+                                Pos2::new(x, grid_rect.bottom()),
+                            ],
+                            Stroke::new(2.0, PLAYHEAD_COLOR),
+                        );
                     }
 
                     if !self.initial_scroll_done {
@@ -413,5 +569,73 @@ fn snap_ceil(value: f64, step: f64) -> f64 {
         value.max(0.25)
     } else {
         ((value / step).ceil() * step).max(step)
+    }
+}
+
+fn key_from_vertical_drag(origin_key: u8, delta_y: f32) -> u8 {
+    let semitones = (delta_y / KEY_HEIGHT).round() as i16;
+    (origin_key as i16 - semitones).clamp(0, 127) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(key: u8, start: f64) -> MidiNote {
+        MidiNote {
+            key,
+            velocity: 100,
+            start,
+            length: 1.0,
+        }
+    }
+
+    #[test]
+    fn history_undo_redo_roundtrip() {
+        let mut history = History::new();
+        let a = vec![note(60, 0.0)];
+        let b = vec![note(60, 0.0), note(64, 1.0)];
+
+        history.record(a.clone());
+        assert_eq!(history.undo(b.clone()), Some(a.clone()));
+        assert_eq!(history.undo(a.clone()), None);
+        assert_eq!(history.redo(a.clone()), Some(b.clone()));
+        assert_eq!(history.redo(b.clone()), None);
+    }
+
+    #[test]
+    fn history_caps_at_100() {
+        let mut history = History::new();
+        for i in 0..101 {
+            history.record(vec![note(60, i as f64)]);
+        }
+        assert_eq!(history.undo.len(), HISTORY_LIMIT);
+        assert_eq!(history.undo.first(), Some(&vec![note(60, 1.0)]));
+        assert_eq!(history.undo.last(), Some(&vec![note(60, 100.0)]));
+    }
+
+    #[test]
+    fn history_redo_cleared_on_record() {
+        let mut history = History::new();
+        history.record(vec![note(60, 0.0)]);
+        assert_eq!(history.undo(vec![note(61, 0.0)]), Some(vec![note(60, 0.0)]));
+        assert_eq!(history.redo.len(), 1);
+
+        history.record(vec![note(62, 0.0)]);
+        assert!(history.redo.is_empty());
+    }
+
+    #[test]
+    fn vertical_drag_maps_to_pitch() {
+        // 向上拖动（delta_y 为负）升高音高。
+        assert_eq!(key_from_vertical_drag(60, -KEY_HEIGHT * 2.0), 62);
+        // 向下拖动降低音高。
+        assert_eq!(key_from_vertical_drag(60, KEY_HEIGHT * 3.0), 57);
+        // 半音按四舍五入。
+        assert_eq!(key_from_vertical_drag(60, KEY_HEIGHT * 0.4), 60);
+        assert_eq!(key_from_vertical_drag(60, KEY_HEIGHT * 0.6), 59);
+        // 限制在 0..=127。
+        assert_eq!(key_from_vertical_drag(1, KEY_HEIGHT * 5.0), 0);
+        assert_eq!(key_from_vertical_drag(126, -KEY_HEIGHT * 10.0), 127);
     }
 }
