@@ -265,6 +265,12 @@ impl DawApp {
         let notes = editor.notes.clone();
         let bpm = editor.bpm;
         let ppq = editor.ppq;
+        if self.editor.as_ref().and_then(|editor| editor.source()) != Some(path.as_path()) {
+            self.editor = None;
+            self.pending_external = false;
+            self.error = Some("场景文件已改变，已关闭钢琴卷帘".to_owned());
+            return;
+        }
         let lock = match project::ProjectLock::acquire_timeout(
             &self.project_path,
             Duration::from_millis(500),
@@ -324,19 +330,21 @@ impl DawApp {
         }
     }
 
-    fn sync_editor_from_midi(&mut self) {
+    fn sync_editor_from_midi(&mut self, changed_paths: &[PathBuf]) {
         let Some((track_index, scene_index)) =
             self.editor.as_ref().map(|editor| (editor.track, editor.scene))
         else {
             return;
         };
-        if self.editor.as_ref().is_some_and(|editor| editor.is_dragging()) {
-            self.pending_external = true;
-            return;
-        }
         let Some(path) = self.scene_path(track_index, scene_index) else {
             return;
         };
+        if self.editor.as_ref().is_some_and(|editor| editor.is_dragging()) {
+            if changed_paths.iter().any(|changed| changed == &path) {
+                self.pending_external = true;
+            }
+            return;
+        }
         let Some(parsed) = self.midi.get(&path).cloned() else {
             return;
         };
@@ -345,7 +353,11 @@ impl DawApp {
         }
     }
 
-    fn restore_editor_after_project_reload(&mut self, midi_changed: bool) {
+    fn restore_editor_after_project_reload(
+        &mut self,
+        midi_changed: bool,
+        changed_paths: &[PathBuf],
+    ) {
         let Some((track_index, scene_index)) =
             self.editor.as_ref().map(|editor| (editor.track, editor.scene))
         else {
@@ -379,7 +391,9 @@ impl DawApp {
             editor.retarget(track_index, scene_index, name, color);
             if midi_changed {
                 if editor.is_dragging() {
-                    set_pending = true;
+                    if changed_paths.iter().any(|changed| changed == &path) {
+                        set_pending = true;
+                    }
                 } else {
                     editor.apply_external_notes(parsed.notes, parsed.bpm, parsed.ppq);
                 }
@@ -505,18 +519,21 @@ impl DawApp {
     fn after_project_written(&mut self, old: &Project) {
         self.project_fingerprint = fingerprint(&self.project_path);
         self.base_project = self.project.clone();
+        let midi_changed_paths = self.reload_midi();
+        let midi_changed = !midi_changed_paths.is_empty();
         self.apply_soundfont_if_changed();
         self.apply_loop();
-        if schedule_relevant_changed(old, &self.project) {
+        if schedule_relevant_changed(old, &self.project) || midi_changed {
             self.apply_schedule();
         } else {
             self.refresh_tracks();
         }
+        self.restore_editor_after_project_reload(midi_changed, &midi_changed_paths);
     }
 
     /// 重新读取发生变化的 .mid；返回是否需要重建播放队列。
-    fn reload_midi(&mut self) -> bool {
-        let mut changed = false;
+    fn reload_midi(&mut self) -> Vec<PathBuf> {
+        let mut changed = Vec::new();
         let mut used = HashSet::new();
         for track in &self.project.tracks {
             for scene in &track.scenes {
@@ -534,7 +551,7 @@ impl DawApp {
                     Ok(parsed) => {
                         self.midi.insert(path.clone(), parsed);
                         self.error = None;
-                        changed = true;
+                        changed.push(path.clone());
                     }
                     Err(err) => self.error = Some(err),
                 }
@@ -564,7 +581,8 @@ impl DawApp {
                         .min(self.project.tracks.len().saturating_sub(1));
                     let schedule_changed = schedule_relevant_changed(&old, &self.project);
                     self.error = None;
-                    let midi_changed = self.reload_midi();
+                    let midi_changed_paths = self.reload_midi();
+                    let midi_changed = !midi_changed_paths.is_empty();
                     self.apply_soundfont_if_changed();
                     self.apply_loop();
                     if schedule_changed || midi_changed {
@@ -572,7 +590,10 @@ impl DawApp {
                     } else {
                         self.refresh_tracks();
                     }
-                    self.restore_editor_after_project_reload(midi_changed);
+                    self.restore_editor_after_project_reload(
+                        midi_changed,
+                        &midi_changed_paths,
+                    );
                     return;
                 }
                 Err(err) => {
@@ -581,9 +602,10 @@ impl DawApp {
                 }
             }
         }
-        if self.reload_midi() {
+        let changed_paths = self.reload_midi();
+        if !changed_paths.is_empty() {
             self.apply_schedule();
-            self.sync_editor_from_midi();
+            self.sync_editor_from_midi(&changed_paths);
         }
     }
 }
@@ -612,6 +634,15 @@ fn schedule_relevant_changed(old: &Project, new: &Project) -> bool {
 /// `disk` 是磁盘上的外部版本。字段级策略是“谁改了用谁的”；
 /// 两侧都改动同一处无法安全合并时返回错误，由调用方保留外部版本。
 fn merge_projects(base: &Project, local: &Project, disk: &Project) -> Result<Project, String> {
+    if local == base {
+        return Ok(disk.clone());
+    }
+    if disk == base {
+        return Ok(local.clone());
+    }
+    if local.tracks.len() < base.tracks.len() || disk.tracks.len() < base.tracks.len() {
+        return Err("concurrent track removal".to_owned());
+    }
     let mut merged = disk.clone();
     if local.soundfont != base.soundfont {
         merged.soundfont = local.soundfont.clone();
@@ -1007,7 +1038,7 @@ impl eframe::App for DawApp {
         {
             self.pending_external = false;
             if self.editor.is_some() {
-                self.sync_editor_from_midi();
+                self.sync_editor_from_midi(&[]);
                 editor_action.changed = false;
             }
         }
@@ -1435,6 +1466,25 @@ mod tests {
         local.tracks[1].volume = 0.4;
         let mut disk = base.clone();
         disk.tracks.pop();
+
+        let result = merge_projects(&base, &local, &disk);
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn merge_rejects_concurrent_track_removal() {
+        let mut base = base_project();
+        base.tracks.push(track(
+            "Track 2",
+            33,
+            0.8,
+            vec![scene("midi/b.mid", 0.0, "Verse")],
+        ));
+        let mut local = base.clone();
+        local.tracks.remove(1);
+        let mut disk = base.clone();
+        disk.tracks[0].volume = 0.3;
 
         let result = merge_projects(&base, &local, &disk);
 

@@ -91,7 +91,7 @@ pub struct EditorState {
     pub selected: Option<usize>,
     pub pixels_per_beat: f32,
     /// 吸附单位，单位是拍。0.25 = 十六分音符。
-    pub     snap: f64,
+    pub snap: f64,
     drag: Option<DragState>,
     drag_snapshot: Option<Snapshot>,
     velocity_dragging: bool,
