@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 const ROW_HEIGHT: f32 = 44.0;
 const RULER_HEIGHT: f32 = 28.0;
 const GUTTER_WIDTH: f32 = 150.0;
-const WATCH_INTERVAL: Duration = Duration::from_millis(250);
+const WATCH_INTERVAL: Duration = Duration::from_millis(100);
 
 const GM_NAMES: [&str; 128] = [
     "Piano", "Bright Piano", "Electric Grand", "Honky-tonk", "Electric Piano 1",
@@ -50,10 +50,6 @@ const TRACK_COLORS: [Color32; 8] = [
     Color32::from_rgb(200, 100, 130),
     Color32::from_rgb(120, 130, 200),
 ];
-
-#[allow(dead_code)]
-const EDITOR_SHOW_SIGNATURE: fn(&mut EditorState, &mut egui::Ui) -> EditorAction =
-    EditorState::show;
 
 const DRUM_KITS: [&str; 9] = [
     "Standard", "Room", "Power", "Electronic", "TR-808", "Jazz", "Brush", "Orchestra", "SFX",
@@ -113,6 +109,7 @@ struct DawApp {
     pixels_per_second: f32,
     last_watch: Instant,
     editor: Option<EditorState>,
+    fonts_installed: bool,
 }
 
 impl DawApp {
@@ -139,6 +136,7 @@ impl DawApp {
             pixels_per_second: 60.0,
             last_watch: Instant::now(),
             editor: None,
+            fonts_installed: false,
         };
         app.project_fingerprint = fingerprint(&app.project_path);
         app.reload_midi();
@@ -182,13 +180,22 @@ impl DawApp {
             .ok_or_else(|| "无法为场景生成唯一文件名".to_owned())?;
         let abs = resolve(&self.project_path, &candidate);
         let midi_dir = project::project_dir(&self.project_path).join("midi");
-        if let Err(err) = fs::create_dir_all(&midi_dir) {
-            let err = format!("创建 {} 失败: {err}", midi_dir.display());
-            self.error = Some(err.clone());
-            return Err(err);
-        }
         let default = ParsedMidi::default();
-        if let Err(err) = midi::write_notes(&abs, &[], default.bpm, default.ppq) {
+        let lock = match project::ProjectLock::acquire_timeout(
+            &self.project_path,
+            Duration::from_millis(500),
+        ) {
+            Ok(lock) => lock,
+            Err(err) => {
+                self.error = Some(err.clone());
+                return Err(err);
+            }
+        };
+        let write = fs::create_dir_all(&midi_dir)
+            .map_err(|err| format!("创建 {} 失败: {err}", midi_dir.display()))
+            .and_then(|()| midi::write_notes(&abs, &[], default.bpm, default.ppq));
+        drop(lock);
+        if let Err(err) = write {
             self.error = Some(err.clone());
             return Err(err);
         }
@@ -251,7 +258,19 @@ impl DawApp {
         let notes = editor.notes.clone();
         let bpm = editor.bpm;
         let ppq = editor.ppq;
-        if let Err(err) = midi::write_notes(&path, &notes, bpm, ppq) {
+        let lock = match project::ProjectLock::acquire_timeout(
+            &self.project_path,
+            Duration::from_millis(500),
+        ) {
+            Ok(lock) => lock,
+            Err(err) => {
+                self.error = Some(err);
+                return;
+            }
+        };
+        let result = midi::write_notes(&path, &notes, bpm, ppq);
+        drop(lock);
+        if let Err(err) = result {
             self.error = Some(err);
             return;
         }
@@ -264,13 +283,14 @@ impl DawApp {
     }
 
     fn sync_editor_from_midi(&mut self) {
-        let Some(editor) = &self.editor else {
+        let Some((track_index, scene_index)) =
+            self.editor.as_ref().map(|editor| (editor.track, editor.scene))
+        else {
             return;
         };
-        if editor.is_dragging() {
+        if self.editor.as_ref().is_some_and(|editor| editor.is_dragging()) {
             return;
         }
-        let (track_index, scene_index) = (editor.track, editor.scene);
         let Some(path) = self.scene_path(track_index, scene_index) else {
             return;
         };
@@ -278,11 +298,35 @@ impl DawApp {
             return;
         };
         if let Some(editor) = &mut self.editor {
-            editor.notes = parsed.notes;
-            editor.bpm = parsed.bpm;
-            editor.ppq = parsed.ppq;
-            editor.selected = None;
-            editor.clear_history();
+            editor.apply_external_notes(parsed.notes, parsed.bpm, parsed.ppq);
+        }
+    }
+
+    fn restore_editor_after_project_reload(&mut self) {
+        let Some((track_index, scene_index)) =
+            self.editor.as_ref().map(|editor| (editor.track, editor.scene))
+        else {
+            return;
+        };
+        let Some(path) = self.scene_path(track_index, scene_index) else {
+            self.editor = None;
+            return;
+        };
+        let Some(parsed) = self.midi.get(&path).cloned() else {
+            self.editor = None;
+            return;
+        };
+        let (name, color) = {
+            let track = &self.project.tracks[track_index];
+            let scene = &track.scenes[scene_index];
+            (
+                format!("{} / {}", track.name, scene.name),
+                TRACK_COLORS[track_index % TRACK_COLORS.len()],
+            )
+        };
+        if let Some(editor) = &mut self.editor {
+            editor.retarget(track_index, scene_index, name, color);
+            editor.apply_external_notes(parsed.notes, parsed.bpm, parsed.ppq);
         }
     }
 
@@ -340,7 +384,19 @@ impl DawApp {
     }
 
     fn persist(&mut self) {
-        match save(&self.project_path, &self.project) {
+        let lock = match project::ProjectLock::acquire_timeout(
+            &self.project_path,
+            Duration::from_millis(500),
+        ) {
+            Ok(lock) => lock,
+            Err(err) => {
+                self.error = Some(err);
+                return;
+            }
+        };
+        let result = save(&self.project_path, &self.project);
+        drop(lock);
+        match result {
             Ok(()) => self.project_fingerprint = fingerprint(&self.project_path),
             Err(err) => self.error = Some(err),
         }
@@ -386,14 +442,24 @@ impl DawApp {
         let current = fingerprint(&self.project_path);
         if current != self.project_fingerprint {
             self.project_fingerprint = current;
+            let old = self.project.clone();
             match project::load(&self.project_path) {
                 Ok(project) => {
                     self.project = project;
-                    self.selected_track = self.selected_track.min(self.project.tracks.len().saturating_sub(1));
-                    self.editor = None;
+                    self.selected_track = self
+                        .selected_track
+                        .min(self.project.tracks.len().saturating_sub(1));
+                    let schedule_changed = schedule_relevant_changed(&old, &self.project);
                     self.error = None;
                     self.reload_midi();
-                    self.apply_project();
+                    self.apply_soundfont_if_changed();
+                    self.apply_loop();
+                    if schedule_changed {
+                        self.apply_schedule();
+                    } else {
+                        self.refresh_tracks();
+                    }
+                    self.restore_editor_after_project_reload();
                     return;
                 }
                 Err(err) => {
@@ -409,16 +475,74 @@ impl DawApp {
     }
 }
 
+fn schedule_relevant_changed(old: &Project, new: &Project) -> bool {
+    if old.tracks.len() != new.tracks.len() {
+        return true;
+    }
+    for (old_track, new_track) in old.tracks.iter().zip(new.tracks.iter()) {
+        if old_track.scenes.len() != new_track.scenes.len() {
+            return true;
+        }
+        for (old_scene, new_scene) in old_track.scenes.iter().zip(new_track.scenes.iter()) {
+            if old_scene.file != new_scene.file {
+                return true;
+            }
+            if (old_scene.start - new_scene.start).abs() > f32::EPSILON {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn install_cjk_font(ctx: &egui::Context) {
+    const CANDIDATES: &[&str] = &[
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
+    ];
+    let path = std::env::var("MIHRAY_FONT")
+        .ok()
+        .filter(|path| std::path::Path::new(path).is_file())
+        .or_else(|| {
+            CANDIDATES
+                .iter()
+                .find(|path| std::path::Path::new(path).is_file())
+                .map(|path| (*path).to_owned())
+        });
+    let Some(path) = path else {
+        return;
+    };
+    let Ok(bytes) = std::fs::read(path) else {
+        return;
+    };
+    let mut fonts = egui::FontDefinitions::default();
+    let data = std::sync::Arc::new(egui::FontData::from_owned(bytes));
+    fonts.font_data.insert("cjk".to_owned(), data);
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .push("cjk".to_owned());
+    }
+    ctx.set_fonts(fonts);
+}
+
 impl eframe::App for DawApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if !self.fonts_installed {
+            self.fonts_installed = true;
+            install_cjk_font(&ctx);
+        }
         self.watch();
         if self.engine.is_playing() {
             ctx.request_repaint();
         } else {
             ctx.request_repaint_after(WATCH_INTERVAL);
         }
-        if !ctx.egui_wants_keyboard_input()
+        if !ctx.text_edit_focused()
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space))
         {
             self.engine.toggle();
@@ -885,5 +1009,90 @@ mod tests {
     fn program_label_uses_gm_names_for_melodic_tracks() {
         assert_eq!(program_label(0, 0), "1 Piano");
         assert!(program_label(0, 40).starts_with("41 "));
+    }
+
+    fn scene(file: &str, start: f32, name: &str) -> Scene {
+        Scene {
+            name: name.to_owned(),
+            file: file.to_owned(),
+            start,
+        }
+    }
+
+    fn track(name: &str, program: u8, volume: f32, scenes: Vec<Scene>) -> Track {
+        Track {
+            name: name.to_owned(),
+            program,
+            volume,
+            muted: false,
+            scenes,
+        }
+    }
+
+    fn project_with(tracks: Vec<Track>) -> Project {
+        Project {
+            tracks,
+            ..Project::default()
+        }
+    }
+
+    fn base_project() -> Project {
+        project_with(vec![track(
+            "Track 1",
+            0,
+            0.8,
+            vec![scene("midi/a.mid", 0.0, "Verse")],
+        )])
+    }
+
+    #[test]
+    fn schedule_ignores_mixer_and_name_changes() {
+        let old = base_project();
+        let mut new = old.clone();
+        new.tracks[0].program = 5;
+        new.tracks[0].volume = 0.3;
+        new.tracks[0].muted = true;
+        new.tracks[0].name = "Renamed".to_owned();
+        new.tracks[0].scenes[0].name = "Chorus".to_owned();
+        new.soundfont = "other.sf2".to_owned();
+        new.loop_playback = true;
+        assert!(!schedule_relevant_changed(&old, &new));
+    }
+
+    #[test]
+    fn schedule_detects_scene_start_and_file() {
+        let old = base_project();
+        let mut start = old.clone();
+        start.tracks[0].scenes[0].start = 2.5;
+        assert!(schedule_relevant_changed(&old, &start));
+
+        let mut file = old.clone();
+        file.tracks[0].scenes[0].file = "midi/b.mid".to_owned();
+        assert!(schedule_relevant_changed(&old, &file));
+    }
+
+    #[test]
+    fn schedule_detects_added_or_removed_tracks_and_scenes() {
+        let old = base_project();
+
+        let mut more_tracks = old.clone();
+        more_tracks
+            .tracks
+            .push(track("Track 2", 0, 0.8, Vec::new()));
+        assert!(schedule_relevant_changed(&old, &more_tracks));
+
+        let mut fewer_tracks = old.clone();
+        fewer_tracks.tracks.clear();
+        assert!(schedule_relevant_changed(&old, &fewer_tracks));
+
+        let mut more_scenes = old.clone();
+        more_scenes.tracks[0]
+            .scenes
+            .push(scene("midi/b.mid", 4.0, "Chorus"));
+        assert!(schedule_relevant_changed(&old, &more_scenes));
+
+        let mut fewer_scenes = old.clone();
+        fewer_scenes.tracks[0].scenes.clear();
+        assert!(schedule_relevant_changed(&old, &fewer_scenes));
     }
 }

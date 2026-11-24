@@ -74,14 +74,23 @@ impl Default for Scene {
 pub struct Fingerprint {
     modified_ns: u128,
     len: u64,
+    ino: u64,
 }
 
 pub fn fingerprint(path: &Path) -> Option<Fingerprint> {
     let meta = fs::metadata(path).ok()?;
     let modified_ns = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    #[cfg(unix)]
+    let ino = {
+        use std::os::unix::fs::MetadataExt;
+        meta.ino()
+    };
+    #[cfg(not(unix))]
+    let ino = 0;
     Some(Fingerprint {
         modified_ns,
         len: meta.len(),
+        ino,
     })
 }
 
@@ -322,6 +331,27 @@ mod tests {
             lock_path(path),
             PathBuf::from("/tmp/some-project/.mihray.lock")
         );
+    }
+
+    #[test]
+    fn fingerprint_detects_same_len_rewrite() {
+        let dir = unique_lock_dir("fingerprint");
+        let path = dir.join("project.json");
+        let project = Project::default();
+        save(&path, &project).unwrap();
+        let first = fingerprint(&path).unwrap();
+        save(&path, &project).unwrap();
+        let second = fingerprint(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if fs::metadata(&path).unwrap().ino() != 0 {
+                assert_ne!(first, second);
+            }
+        }
+        #[cfg(not(unix))]
+        assert_ne!(first, second);
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]

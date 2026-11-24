@@ -50,10 +50,6 @@ impl History {
         Some(snapshot)
     }
 
-    fn clear(&mut self) {
-        self.undo.clear();
-        self.redo.clear();
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,6 +82,7 @@ pub struct EditorState {
     pub snap: f64,
     drag: Option<DragState>,
     drag_snapshot: Option<Vec<MidiNote>>,
+    velocity_dragging: bool,
     history: History,
     color: Color32,
     initial_scroll_done: bool,
@@ -120,6 +117,7 @@ impl EditorState {
             snap: 0.25,
             drag: None,
             drag_snapshot: None,
+            velocity_dragging: false,
             history: History::new(),
             color,
             initial_scroll_done: false,
@@ -130,10 +128,31 @@ impl EditorState {
         self.drag.is_some()
     }
 
-    #[allow(dead_code)] // 供后续外部 MIDI 重载集成任务调用。
-    pub fn clear_history(&mut self) {
-        self.history.clear();
+    /// 外部（代理/CLI）重写音符后同步到编辑器。
+    ///
+    /// 内容完全一致时不做任何修改，返回 false（避免每 100ms 轮询都写一次撤销栈）。
+    /// 否则把当前音符作为一次撤销快照压入历史，再替换为外部内容。
+    pub fn apply_external_notes(&mut self, notes: Vec<MidiNote>, bpm: f64, ppq: u16) -> bool {
+        if self.notes == notes && self.bpm == bpm && self.ppq == ppq {
+            return false;
+        }
+        self.drag = None;
         self.drag_snapshot = None;
+        self.history.record(self.notes.clone());
+        self.notes = notes;
+        self.bpm = bpm;
+        self.ppq = ppq;
+        self.selected = None;
+        true
+    }
+
+    /// 工程重载后更新轨道/场景标识，保留撤销历史与当前音符。
+    pub fn retarget(&mut self, track: usize, scene: usize, name: String, color: Color32) {
+        self.track = track;
+        self.scene = scene;
+        self.name = name;
+        self.color = color;
+        self.selected = None;
     }
 
     fn snap_value(&self, beats: f64) -> f64 {
@@ -142,10 +161,6 @@ impl EditorState {
         } else {
             (beats / self.snap).round() * self.snap
         }
-    }
-
-    pub fn show(&mut self, ui: &mut egui::Ui) -> EditorAction {
-        self.show_at(ui, 0.0, 0.0)
     }
 
     pub fn show_at(
@@ -193,6 +208,9 @@ impl EditorState {
 
         let mut velocity_edit: Option<(usize, u8)> = None;
         let mut velocity_snapshot = false;
+        let mut velocity_started = false;
+        let mut velocity_stopped = false;
+        let velocity_dragging = self.velocity_dragging;
         ui.horizontal(|ui| {
             ui.label("Click：新建音符 · 拖动：移动 · 拖右边缘：改长度 · Delete：删除");
             if let Some(index) = self.selected {
@@ -205,12 +223,31 @@ impl EditorState {
                     if response.changed() {
                         velocity_edit = Some((index, velocity as u8));
                     }
-                    if response.drag_started() || (response.changed() && !response.dragged()) {
+                    if response.drag_started() {
+                        velocity_started = true;
+                    }
+                    if response.drag_stopped() {
+                        velocity_stopped = true;
+                    }
+                    if response.changed()
+                        && !response.dragged()
+                        && !velocity_dragging
+                        && !velocity_started
+                    {
                         velocity_snapshot = true;
                     }
                 }
             }
         });
+        if velocity_started && !velocity_dragging {
+            velocity_snapshot = true;
+        }
+        if velocity_started {
+            self.velocity_dragging = true;
+        }
+        if velocity_stopped {
+            self.velocity_dragging = false;
+        }
         if velocity_snapshot {
             self.history.record(self.notes.clone());
         }
@@ -221,7 +258,7 @@ impl EditorState {
             changed = true;
         }
 
-        if !ui.ctx().egui_wants_keyboard_input() {
+        if !ui.ctx().text_edit_focused() {
             let redo = ui.input_mut(|input| {
                 input.consume_key(
                     egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
@@ -247,7 +284,7 @@ impl EditorState {
             }
         }
 
-        if !ui.ctx().egui_wants_keyboard_input() && ui.input(|input| input.key_pressed(egui::Key::Delete)) {
+        if !ui.ctx().text_edit_focused() && ui.input(|input| input.key_pressed(egui::Key::Delete)) {
             if let Some(index) = self.selected.take() {
                 if index < self.notes.len() {
                     self.history.record(self.notes.clone());
@@ -286,6 +323,10 @@ impl EditorState {
                     let snap = self.snap;
                     let pixels_per_beat = self.pixels_per_beat;
                     let mut drag = self.drag.take();
+                    if drag.is_some_and(|current_drag| current_drag.index >= self.notes.len()) {
+                        drag = None;
+                        self.drag_snapshot = None;
+                    }
                     let mut selected = self.selected;
                     let mut note_hit = false;
                     let mut delete_request: Option<usize> = None;
@@ -623,6 +664,87 @@ mod tests {
 
         history.record(vec![note(62, 0.0)]);
         assert!(history.redo.is_empty());
+    }
+
+    fn editor_with(notes: Vec<MidiNote>) -> EditorState {
+        EditorState::new(
+            0,
+            0,
+            "Track / Scene".to_owned(),
+            Color32::RED,
+            notes,
+            120.0,
+            480,
+        )
+    }
+
+    #[test]
+    fn external_notes_record_one_undo_step() {
+        let old = vec![note(60, 0.0)];
+        let new = vec![note(62, 1.0)];
+        let mut editor = editor_with(old.clone());
+
+        assert!(editor.apply_external_notes(new.clone(), 120.0, 480));
+        assert_eq!(editor.notes, new);
+        assert_eq!(editor.history.undo.len(), 1);
+
+        let restored = editor.history.undo(editor.notes.clone()).unwrap();
+        editor.notes = restored;
+        assert_eq!(editor.notes, old);
+
+        let redone = editor.history.redo(editor.notes.clone()).unwrap();
+        editor.notes = redone;
+        assert_eq!(editor.notes, new);
+    }
+
+    #[test]
+    fn external_notes_identical_is_noop() {
+        let notes = vec![note(60, 0.0)];
+        let mut editor = editor_with(notes.clone());
+
+        assert!(!editor.apply_external_notes(notes.clone(), 120.0, 480));
+        assert!(editor.history.undo.is_empty());
+        assert_eq!(editor.notes, notes);
+    }
+
+    #[test]
+    fn two_external_steps_two_undos() {
+        let a = vec![note(60, 0.0)];
+        let b = vec![note(62, 1.0)];
+        let c = vec![note(64, 2.0)];
+        let mut editor = editor_with(a.clone());
+
+        assert!(editor.apply_external_notes(b.clone(), 120.0, 480));
+        assert!(editor.apply_external_notes(c.clone(), 120.0, 480));
+        assert_eq!(editor.history.undo.len(), 2);
+
+        let restored = editor.history.undo(editor.notes.clone()).unwrap();
+        editor.notes = restored;
+        assert_eq!(editor.notes, b);
+
+        let restored = editor.history.undo(editor.notes.clone()).unwrap();
+        editor.notes = restored;
+        assert_eq!(editor.notes, a);
+    }
+
+    #[test]
+    fn retarget_keeps_history() {
+        let a = vec![note(60, 0.0)];
+        let b = vec![note(62, 1.0)];
+        let mut editor = editor_with(a.clone());
+        assert!(editor.apply_external_notes(b.clone(), 120.0, 480));
+
+        editor.retarget(2, 3, "Other / Scene".to_owned(), Color32::BLUE);
+        assert_eq!(editor.track, 2);
+        assert_eq!(editor.scene, 3);
+        assert_eq!(editor.name, "Other / Scene");
+        assert_eq!(editor.color, Color32::BLUE);
+        assert!(editor.selected.is_none());
+        assert_eq!(editor.history.undo.len(), 1);
+
+        let restored = editor.history.undo(editor.notes.clone()).unwrap();
+        editor.notes = restored;
+        assert_eq!(editor.notes, a);
     }
 
     #[test]
