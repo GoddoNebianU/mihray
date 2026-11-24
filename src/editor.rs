@@ -2,6 +2,7 @@ use mihray::midi::MidiNote;
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2,
 };
+use std::path::PathBuf;
 
 const KEY_HEIGHT: f32 = 16.0;
 const KEY_WIDTH: f32 = 58.0;
@@ -9,11 +10,22 @@ const DEFAULT_NOTE_LENGTH: f64 = 1.0;
 const HISTORY_LIMIT: usize = 100;
 const PLAYHEAD_COLOR: Color32 = Color32::from_rgb(255, 90, 90);
 
-/// 音符列表的撤销/重做快照。只保存整份音符列表，避免记录增量。
+/// 一次撤销/重做快照：整份音符列表以及速度/PPQ。
+///
+/// 保存 bpm/ppq 是必须的——外部（CLI）可能只改速度而不改音符，
+/// 撤销时必须把三者一起恢复，否则 `save_editor` 会写回错误的速度。
+#[derive(Debug, Clone, PartialEq)]
+struct Snapshot {
+    notes: Vec<MidiNote>,
+    bpm: f64,
+    ppq: u16,
+}
+
+/// 音符列表的撤销/重做快照。只保存整份快照，避免记录增量。
 #[derive(Debug, Default)]
 struct History {
-    undo: Vec<Vec<MidiNote>>,
-    redo: Vec<Vec<MidiNote>>,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
 }
 
 impl History {
@@ -22,7 +34,7 @@ impl History {
     }
 
     /// 在修改音符之前调用：压入旧快照，丢弃最旧的一项，并清空重做栈。
-    fn record(&mut self, snapshot: Vec<MidiNote>) {
+    fn record(&mut self, snapshot: Snapshot) {
         self.undo.push(snapshot);
         if self.undo.len() > HISTORY_LIMIT {
             self.undo.remove(0);
@@ -31,7 +43,7 @@ impl History {
     }
 
     /// 撤销：返回上一个快照，并把当前状态放入重做栈。
-    fn undo(&mut self, current: Vec<MidiNote>) -> Option<Vec<MidiNote>> {
+    fn undo(&mut self, current: Snapshot) -> Option<Snapshot> {
         let snapshot = self.undo.pop()?;
         self.redo.push(current);
         if self.redo.len() > HISTORY_LIMIT {
@@ -41,7 +53,7 @@ impl History {
     }
 
     /// 重做：返回下一个快照，并把当前状态放回撤销栈（不清空重做栈）。
-    fn redo(&mut self, current: Vec<MidiNote>) -> Option<Vec<MidiNote>> {
+    fn redo(&mut self, current: Snapshot) -> Option<Snapshot> {
         let snapshot = self.redo.pop()?;
         self.undo.push(current);
         if self.undo.len() > HISTORY_LIMIT {
@@ -79,13 +91,14 @@ pub struct EditorState {
     pub selected: Option<usize>,
     pub pixels_per_beat: f32,
     /// 吸附单位，单位是拍。0.25 = 十六分音符。
-    pub snap: f64,
+    pub     snap: f64,
     drag: Option<DragState>,
-    drag_snapshot: Option<Vec<MidiNote>>,
+    drag_snapshot: Option<Snapshot>,
     velocity_dragging: bool,
     history: History,
     color: Color32,
     initial_scroll_done: bool,
+    source: Option<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -121,24 +134,48 @@ impl EditorState {
             history: History::new(),
             color,
             initial_scroll_done: false,
+            source: None,
         }
+    }
+
+    pub fn set_source(&mut self, path: PathBuf) {
+        self.source = Some(path);
+    }
+
+    pub fn source(&self) -> Option<&std::path::Path> {
+        self.source.as_deref()
     }
 
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }
 
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            notes: self.notes.clone(),
+            bpm: self.bpm,
+            ppq: self.ppq,
+        }
+    }
+
+    fn restore_snapshot(&mut self, snapshot: Snapshot) {
+        self.notes = snapshot.notes;
+        self.bpm = snapshot.bpm;
+        self.ppq = snapshot.ppq;
+        self.selected = None;
+    }
+
     /// 外部（代理/CLI）重写音符后同步到编辑器。
     ///
     /// 内容完全一致时不做任何修改，返回 false（避免每 100ms 轮询都写一次撤销栈）。
-    /// 否则把当前音符作为一次撤销快照压入历史，再替换为外部内容。
+    /// 否则把当前音符/速度/PPQ 作为一次撤销快照压入历史，再替换为外部内容。
     pub fn apply_external_notes(&mut self, notes: Vec<MidiNote>, bpm: f64, ppq: u16) -> bool {
         if self.notes == notes && self.bpm == bpm && self.ppq == ppq {
             return false;
         }
         self.drag = None;
         self.drag_snapshot = None;
-        self.history.record(self.notes.clone());
+        self.history.record(self.snapshot());
         self.notes = notes;
         self.bpm = bpm;
         self.ppq = ppq;
@@ -249,7 +286,7 @@ impl EditorState {
             self.velocity_dragging = false;
         }
         if velocity_snapshot {
-            self.history.record(self.notes.clone());
+            self.history.record(self.snapshot());
         }
         if let Some((index, velocity)) = velocity_edit {
             if let Some(note) = self.notes.get_mut(index) {
@@ -268,17 +305,17 @@ impl EditorState {
                 input.consume_key(egui::Modifiers::CTRL, egui::Key::Y)
             });
             if redo {
-                if let Some(snapshot) = self.history.redo(self.notes.clone()) {
-                    self.notes = snapshot;
-                    self.selected = None;
+                let current = self.snapshot();
+                if let Some(snapshot) = self.history.redo(current) {
+                    self.restore_snapshot(snapshot);
                     changed = true;
                 }
             } else if ui.input_mut(|input| {
                 input.consume_key(egui::Modifiers::CTRL, egui::Key::Z)
             }) {
-                if let Some(snapshot) = self.history.undo(self.notes.clone()) {
-                    self.notes = snapshot;
-                    self.selected = None;
+                let current = self.snapshot();
+                if let Some(snapshot) = self.history.undo(current) {
+                    self.restore_snapshot(snapshot);
                     changed = true;
                 }
             }
@@ -287,7 +324,7 @@ impl EditorState {
         if !ui.ctx().text_edit_focused() && ui.input(|input| input.key_pressed(egui::Key::Delete)) {
             if let Some(index) = self.selected.take() {
                 if index < self.notes.len() {
-                    self.history.record(self.notes.clone());
+                    self.history.record(self.snapshot());
                     self.notes.remove(index);
                     changed = true;
                 }
@@ -399,7 +436,7 @@ impl EditorState {
                                 start: note_start,
                                 length: note_length,
                             });
-                            self.drag_snapshot = Some(self.notes.clone());
+                            self.drag_snapshot = Some(self.snapshot());
                         }
                         if response.dragged() {
                             if let Some(current_drag) = drag {
@@ -443,7 +480,7 @@ impl EditorState {
 
                     if let Some(index) = delete_request {
                         if index < self.notes.len() {
-                            self.history.record(self.notes.clone());
+                            self.history.record(self.snapshot());
                             self.notes.remove(index);
                             self.selected = None;
                             changed = true;
@@ -458,7 +495,7 @@ impl EditorState {
                             let key = (127.0
                                 - ((position.y - grid_rect.top()) / KEY_HEIGHT).floor())
                                 .clamp(0.0, 127.0) as u8;
-                            self.history.record(self.notes.clone());
+                            self.history.record(self.snapshot());
                             self.notes.push(MidiNote {
                                 key,
                                 velocity: 100,
@@ -631,11 +668,19 @@ mod tests {
         }
     }
 
+    fn snap(notes: Vec<MidiNote>) -> Snapshot {
+        Snapshot {
+            notes,
+            bpm: 120.0,
+            ppq: 480,
+        }
+    }
+
     #[test]
     fn history_undo_redo_roundtrip() {
         let mut history = History::new();
-        let a = vec![note(60, 0.0)];
-        let b = vec![note(60, 0.0), note(64, 1.0)];
+        let a = snap(vec![note(60, 0.0)]);
+        let b = snap(vec![note(60, 0.0), note(64, 1.0)]);
 
         history.record(a.clone());
         assert_eq!(history.undo(b.clone()), Some(a.clone()));
@@ -648,21 +693,24 @@ mod tests {
     fn history_caps_at_100() {
         let mut history = History::new();
         for i in 0..101 {
-            history.record(vec![note(60, i as f64)]);
+            history.record(snap(vec![note(60, i as f64)]));
         }
         assert_eq!(history.undo.len(), HISTORY_LIMIT);
-        assert_eq!(history.undo.first(), Some(&vec![note(60, 1.0)]));
-        assert_eq!(history.undo.last(), Some(&vec![note(60, 100.0)]));
+        assert_eq!(history.undo.first(), Some(&snap(vec![note(60, 1.0)])));
+        assert_eq!(history.undo.last(), Some(&snap(vec![note(60, 100.0)])));
     }
 
     #[test]
     fn history_redo_cleared_on_record() {
         let mut history = History::new();
-        history.record(vec![note(60, 0.0)]);
-        assert_eq!(history.undo(vec![note(61, 0.0)]), Some(vec![note(60, 0.0)]));
+        history.record(snap(vec![note(60, 0.0)]));
+        assert_eq!(
+            history.undo(snap(vec![note(61, 0.0)])),
+            Some(snap(vec![note(60, 0.0)]))
+        );
         assert_eq!(history.redo.len(), 1);
 
-        history.record(vec![note(62, 0.0)]);
+        history.record(snap(vec![note(62, 0.0)]));
         assert!(history.redo.is_empty());
     }
 
@@ -688,12 +736,14 @@ mod tests {
         assert_eq!(editor.notes, new);
         assert_eq!(editor.history.undo.len(), 1);
 
-        let restored = editor.history.undo(editor.notes.clone()).unwrap();
-        editor.notes = restored;
+        let current = editor.snapshot();
+        let restored = editor.history.undo(current).unwrap();
+        editor.restore_snapshot(restored);
         assert_eq!(editor.notes, old);
 
-        let redone = editor.history.redo(editor.notes.clone()).unwrap();
-        editor.notes = redone;
+        let current = editor.snapshot();
+        let redone = editor.history.redo(current).unwrap();
+        editor.restore_snapshot(redone);
         assert_eq!(editor.notes, new);
     }
 
@@ -718,12 +768,14 @@ mod tests {
         assert!(editor.apply_external_notes(c.clone(), 120.0, 480));
         assert_eq!(editor.history.undo.len(), 2);
 
-        let restored = editor.history.undo(editor.notes.clone()).unwrap();
-        editor.notes = restored;
+        let current = editor.snapshot();
+        let restored = editor.history.undo(current).unwrap();
+        editor.restore_snapshot(restored);
         assert_eq!(editor.notes, b);
 
-        let restored = editor.history.undo(editor.notes.clone()).unwrap();
-        editor.notes = restored;
+        let current = editor.snapshot();
+        let restored = editor.history.undo(current).unwrap();
+        editor.restore_snapshot(restored);
         assert_eq!(editor.notes, a);
     }
 
@@ -742,9 +794,52 @@ mod tests {
         assert!(editor.selected.is_none());
         assert_eq!(editor.history.undo.len(), 1);
 
-        let restored = editor.history.undo(editor.notes.clone()).unwrap();
-        editor.notes = restored;
+        let current = editor.snapshot();
+        let restored = editor.history.undo(current).unwrap();
+        editor.restore_snapshot(restored);
         assert_eq!(editor.notes, a);
+    }
+
+    #[test]
+    fn undo_restores_bpm_and_ppq() {
+        // Given: 编辑器在 120/480 下有一份快照被记录。
+        let mut editor = editor_with(vec![note(60, 0.0)]);
+        editor.history.record(editor.snapshot());
+
+        // When: 速度/PPQ 被修改（模拟本地操作），随后撤销。
+        editor.notes = vec![note(64, 2.0)];
+        editor.bpm = 90.0;
+        editor.ppq = 960;
+        let current = editor.snapshot();
+        let restored = editor.history.undo(current).unwrap();
+        editor.restore_snapshot(restored);
+
+        // Then: 音符、速度、PPQ 全部回到快照状态。
+        assert_eq!(editor.notes, vec![note(60, 0.0)]);
+        assert_eq!(editor.bpm, 120.0);
+        assert_eq!(editor.ppq, 480);
+    }
+
+    #[test]
+    fn external_bpm_change_is_undoable() {
+        // Given: 只有 BPM 发生外部变化，音符相同。
+        let notes = vec![note(60, 0.0)];
+        let mut editor = editor_with(notes.clone());
+
+        // When: 应用只改 BPM/PPQ 的外部变化。
+        assert!(editor.apply_external_notes(notes.clone(), 90.0, 960));
+        assert_eq!(editor.bpm, 90.0);
+        assert_eq!(editor.ppq, 960);
+        assert_eq!(editor.history.undo.len(), 1);
+
+        let current = editor.snapshot();
+        let restored = editor.history.undo(current).unwrap();
+        editor.restore_snapshot(restored);
+
+        // Then: 撤销同时恢复 BPM 与 PPQ。
+        assert_eq!(editor.bpm, 120.0);
+        assert_eq!(editor.ppq, 480);
+        assert_eq!(editor.notes, notes);
     }
 
     #[test]

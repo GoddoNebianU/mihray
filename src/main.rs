@@ -99,6 +99,7 @@ fn main() -> eframe::Result<()> {
 struct DawApp {
     project_path: PathBuf,
     project: Project,
+    base_project: Project,
     engine: Engine,
     midi: HashMap<PathBuf, ParsedMidi>,
     midi_fingerprints: HashMap<PathBuf, Option<Fingerprint>>,
@@ -109,6 +110,7 @@ struct DawApp {
     pixels_per_second: f32,
     last_watch: Instant,
     editor: Option<EditorState>,
+    pending_external: bool,
     fonts_installed: bool,
 }
 
@@ -125,6 +127,7 @@ impl DawApp {
         let engine = Engine::new(&soundfont_path, None)?;
         let mut app = Self {
             project_path,
+            base_project: project.clone(),
             project,
             engine,
             midi: HashMap::new(),
@@ -136,6 +139,7 @@ impl DawApp {
             pixels_per_second: 60.0,
             last_watch: Instant::now(),
             editor: None,
+            pending_external: false,
             fonts_installed: false,
         };
         app.project_fingerprint = fingerprint(&app.project_path);
@@ -235,7 +239,8 @@ impl DawApp {
         };
         self.selected_track = track_index;
         self.error = None;
-        self.editor = Some(EditorState::new(
+        self.pending_external = false;
+        let mut editor = EditorState::new(
             track_index,
             scene_index,
             name,
@@ -243,7 +248,9 @@ impl DawApp {
             parsed.notes,
             parsed.bpm,
             parsed.ppq,
-        ));
+        );
+        editor.set_source(path);
+        self.editor = Some(editor);
     }
 
     fn save_editor(&mut self) {
@@ -268,6 +275,13 @@ impl DawApp {
                 return;
             }
         };
+        let current = fingerprint(&path);
+        let known = self.midi_fingerprints.get(&path).cloned().flatten();
+        if known.is_some() && current != known {
+            drop(lock);
+            self.load_external_after_conflict(path, track_index, scene_index);
+            return;
+        }
         let result = midi::write_notes(&path, &notes, bpm, ppq);
         drop(lock);
         if let Err(err) = result {
@@ -282,6 +296,34 @@ impl DawApp {
         self.apply_schedule();
     }
 
+    /// 检测到外部已改写当前场景时：不覆盖磁盘，改为载入外部版本。
+    /// 编辑器仍指向同一文件时把本次本地编辑记录为一次撤销快照。
+    fn load_external_after_conflict(
+        &mut self,
+        path: PathBuf,
+        track_index: usize,
+        scene_index: usize,
+    ) {
+        match midi::parse_file(&path) {
+            Ok(parsed) => {
+                self.midi.insert(path.clone(), parsed.clone());
+                self.midi_fingerprints
+                    .insert(path.clone(), fingerprint(&path));
+                if self.editor.as_ref().is_some_and(|editor| {
+                    editor.track == track_index && editor.scene == scene_index
+                }) {
+                    if let Some(editor) = &mut self.editor {
+                        editor.apply_external_notes(parsed.notes, parsed.bpm, parsed.ppq);
+                    }
+                }
+                self.error =
+                    Some("场景被外部修改，已载入外部版本（Ctrl+Z 可恢复你的编辑）".to_owned());
+                self.apply_schedule();
+            }
+            Err(err) => self.error = Some(err),
+        }
+    }
+
     fn sync_editor_from_midi(&mut self) {
         let Some((track_index, scene_index)) =
             self.editor.as_ref().map(|editor| (editor.track, editor.scene))
@@ -289,6 +331,7 @@ impl DawApp {
             return;
         };
         if self.editor.as_ref().is_some_and(|editor| editor.is_dragging()) {
+            self.pending_external = true;
             return;
         }
         let Some(path) = self.scene_path(track_index, scene_index) else {
@@ -302,7 +345,7 @@ impl DawApp {
         }
     }
 
-    fn restore_editor_after_project_reload(&mut self) {
+    fn restore_editor_after_project_reload(&mut self, midi_changed: bool) {
         let Some((track_index, scene_index)) =
             self.editor.as_ref().map(|editor| (editor.track, editor.scene))
         else {
@@ -310,10 +353,17 @@ impl DawApp {
         };
         let Some(path) = self.scene_path(track_index, scene_index) else {
             self.editor = None;
+            self.pending_external = false;
             return;
         };
+        if self.editor.as_ref().and_then(|editor| editor.source()) != Some(path.as_path()) {
+            self.editor = None;
+            self.pending_external = false;
+            return;
+        }
         let Some(parsed) = self.midi.get(&path).cloned() else {
             self.editor = None;
+            self.pending_external = false;
             return;
         };
         let (name, color) = {
@@ -324,9 +374,19 @@ impl DawApp {
                 TRACK_COLORS[track_index % TRACK_COLORS.len()],
             )
         };
+        let mut set_pending = false;
         if let Some(editor) = &mut self.editor {
             editor.retarget(track_index, scene_index, name, color);
-            editor.apply_external_notes(parsed.notes, parsed.bpm, parsed.ppq);
+            if midi_changed {
+                if editor.is_dragging() {
+                    set_pending = true;
+                } else {
+                    editor.apply_external_notes(parsed.notes, parsed.bpm, parsed.ppq);
+                }
+            }
+        }
+        if set_pending {
+            self.pending_external = true;
         }
     }
 
@@ -394,11 +454,63 @@ impl DawApp {
                 return;
             }
         };
+        let disk_fp = fingerprint(&self.project_path);
+        if disk_fp != self.project_fingerprint {
+            let disk = match project::load(&self.project_path) {
+                Ok(disk) => disk,
+                Err(err) => {
+                    self.error = Some(err);
+                    return;
+                }
+            };
+            match merge_projects(&self.base_project, &self.project, &disk) {
+                Ok(merged) => {
+                    if let Err(err) = save(&self.project_path, &merged) {
+                        self.error = Some(err);
+                        return;
+                    }
+                    drop(lock);
+                    let old = std::mem::replace(&mut self.project, merged);
+                    self.after_project_written(&old);
+                    self.error = None;
+                }
+                Err(message) => {
+                    drop(lock);
+                    self.error = Some(format!(
+                        "工程被外部修改且冲突：{message}（已保留外部版本）"
+                    ));
+                    match project::load(&self.project_path) {
+                        Ok(disk) => {
+                            let old = std::mem::replace(&mut self.project, disk);
+                            self.after_project_written(&old);
+                        }
+                        Err(err) => self.error = Some(err),
+                    }
+                }
+            }
+            return;
+        }
         let result = save(&self.project_path, &self.project);
         drop(lock);
         match result {
-            Ok(()) => self.project_fingerprint = fingerprint(&self.project_path),
+            Ok(()) => {
+                self.project_fingerprint = fingerprint(&self.project_path);
+                self.base_project = self.project.clone();
+            }
             Err(err) => self.error = Some(err),
+        }
+    }
+
+    /// 工程内容被整体替换后：刷新指纹/基线，并应用声音/循环/播放队列。
+    fn after_project_written(&mut self, old: &Project) {
+        self.project_fingerprint = fingerprint(&self.project_path);
+        self.base_project = self.project.clone();
+        self.apply_soundfont_if_changed();
+        self.apply_loop();
+        if schedule_relevant_changed(old, &self.project) {
+            self.apply_schedule();
+        } else {
+            self.refresh_tracks();
         }
     }
 
@@ -446,20 +558,21 @@ impl DawApp {
             match project::load(&self.project_path) {
                 Ok(project) => {
                     self.project = project;
+                    self.base_project = self.project.clone();
                     self.selected_track = self
                         .selected_track
                         .min(self.project.tracks.len().saturating_sub(1));
                     let schedule_changed = schedule_relevant_changed(&old, &self.project);
                     self.error = None;
-                    self.reload_midi();
+                    let midi_changed = self.reload_midi();
                     self.apply_soundfont_if_changed();
                     self.apply_loop();
-                    if schedule_changed {
+                    if schedule_changed || midi_changed {
                         self.apply_schedule();
                     } else {
                         self.refresh_tracks();
                     }
-                    self.restore_editor_after_project_reload();
+                    self.restore_editor_after_project_reload(midi_changed);
                     return;
                 }
                 Err(err) => {
@@ -493,6 +606,102 @@ fn schedule_relevant_changed(old: &Project, new: &Project) -> bool {
         }
     }
     false
+}
+
+/// 三方合并：`base` 是上次同步时的工程，`local` 是本进程当前内存工程，
+/// `disk` 是磁盘上的外部版本。字段级策略是“谁改了用谁的”；
+/// 两侧都改动同一处无法安全合并时返回错误，由调用方保留外部版本。
+fn merge_projects(base: &Project, local: &Project, disk: &Project) -> Result<Project, String> {
+    let mut merged = disk.clone();
+    if local.soundfont != base.soundfont {
+        merged.soundfont = local.soundfont.clone();
+    }
+    if local.loop_playback != base.loop_playback {
+        merged.loop_playback = local.loop_playback;
+    }
+
+    let max_len = base
+        .tracks
+        .len()
+        .max(local.tracks.len())
+        .max(disk.tracks.len());
+    let mut tracks = Vec::with_capacity(max_len);
+    for index in 0..max_len {
+        let base_track = base.tracks.get(index);
+        let local_track = local.tracks.get(index);
+        let disk_track = disk.tracks.get(index);
+        match (base_track, local_track, disk_track) {
+            (Some(base_track), Some(local_track), Some(disk_track)) => {
+                let mut track = disk_track.clone();
+                if local_track.name != base_track.name {
+                    track.name = local_track.name.clone();
+                }
+                if local_track.program != base_track.program {
+                    track.program = local_track.program;
+                }
+                if local_track.volume != base_track.volume {
+                    track.volume = local_track.volume;
+                }
+                if local_track.muted != base_track.muted {
+                    track.muted = local_track.muted;
+                }
+                track.scenes = merge_scenes(
+                    index,
+                    &base_track.scenes,
+                    &local_track.scenes,
+                    &disk_track.scenes,
+                )?;
+                tracks.push(track);
+            }
+            (None, Some(local_track), None) => tracks.push(local_track.clone()),
+            (None, None, Some(disk_track)) => tracks.push(disk_track.clone()),
+            (None, Some(_), Some(_)) => {
+                return Err(format!("track #{index} added on both sides"));
+            }
+            (Some(base_track), Some(local_track), None) => {
+                if local_track != base_track {
+                    return Err(format!(
+                        "track #{index} removed externally but edited locally"
+                    ));
+                }
+            }
+            (Some(base_track), None, Some(disk_track)) => {
+                if disk_track != base_track {
+                    return Err(format!(
+                        "track #{index} removed locally but edited externally"
+                    ));
+                }
+            }
+            (Some(_), None, None) | (None, None, None) => {}
+        }
+    }
+    merged.tracks = tracks;
+    Ok(merged)
+}
+
+fn merge_scenes(
+    track_index: usize,
+    base: &[Scene],
+    local: &[Scene],
+    disk: &[Scene],
+) -> Result<Vec<Scene>, String> {
+    if local == base {
+        return Ok(disk.to_vec());
+    }
+    if disk == base {
+        return Ok(local.to_vec());
+    }
+    if disk.len() >= base.len() && &disk[..base.len()] == base && local.len() == base.len() {
+        let mut scenes = local.to_vec();
+        scenes.extend_from_slice(&disk[base.len()..]);
+        return Ok(scenes);
+    }
+    if local.len() >= base.len() && &local[..base.len()] == base && disk.len() == base.len() {
+        let mut scenes = disk.to_vec();
+        scenes.extend_from_slice(&local[base.len()..]);
+        return Ok(scenes);
+    }
+    Err(format!("track #{track_index} scenes changed on both sides"))
 }
 
 fn install_cjk_font(ctx: &egui::Context) {
@@ -733,11 +942,13 @@ impl eframe::App for DawApp {
         }
         if let Some((track, scene)) = remove_scene {
             self.editor = None;
+            self.pending_external = false;
             self.project.tracks[track].scenes.remove(scene);
             schedule_commit = true;
         }
         if let Some(track) = remove_track {
             self.editor = None;
+            self.pending_external = false;
             self.project.tracks.remove(track);
             self.selected_track = self.selected_track.min(self.project.tracks.len().saturating_sub(1));
             schedule_commit = true;
@@ -749,6 +960,7 @@ impl eframe::App for DawApp {
                 .is_some_and(|editor| editor.track == track && editor.scene == scene)
             {
                 self.editor = None;
+                self.pending_external = false;
             }
             schedule_commit = true;
         }
@@ -784,6 +996,19 @@ impl eframe::App for DawApp {
                     .show(ui, |ui| {
                         editor_action = editor.show_at(ui, position, scene_start);
                     });
+            }
+        }
+
+        if self.pending_external
+            && self
+                .editor
+                .as_ref()
+                .is_none_or(|editor| !editor.is_dragging())
+        {
+            self.pending_external = false;
+            if self.editor.is_some() {
+                self.sync_editor_from_midi();
+                editor_action.changed = false;
             }
         }
 
@@ -975,6 +1200,7 @@ impl eframe::App for DawApp {
         }
         if editor_action.close {
             self.editor = None;
+            self.pending_external = false;
         }
         if let Some((track, scene)) = open_editor_request {
             self.open_editor(track, scene);
@@ -1094,5 +1320,124 @@ mod tests {
         let mut fewer_scenes = old.clone();
         fewer_scenes.tracks[0].scenes.clear();
         assert!(schedule_relevant_changed(&old, &fewer_scenes));
+    }
+
+    #[test]
+    fn merge_keeps_disk_scene_and_local_volume() {
+        let base = base_project();
+        let mut local = base.clone();
+        local.tracks[0].volume = 0.3;
+        let mut disk = base.clone();
+        disk.tracks[0]
+            .scenes
+            .push(scene("midi/b.mid", 4.0, "Chorus"));
+
+        let merged = merge_projects(&base, &local, &disk).unwrap();
+
+        assert_eq!(merged.tracks[0].volume, 0.3);
+        assert_eq!(merged.tracks[0].scenes.len(), 2);
+        assert_eq!(merged.tracks[0].scenes[1].file, "midi/b.mid");
+    }
+
+    #[test]
+    fn merge_keeps_local_scene_start_and_disk_program() {
+        let base = base_project();
+        let mut local = base.clone();
+        local.tracks[0].scenes[0].start = 2.5;
+        let mut disk = base.clone();
+        disk.tracks[0].program = 5;
+
+        let merged = merge_projects(&base, &local, &disk).unwrap();
+
+        assert_eq!(merged.tracks[0].program, 5);
+        assert_eq!(merged.tracks[0].scenes[0].start, 2.5);
+    }
+
+    #[test]
+    fn merge_keeps_local_new_track_and_disk_new_scene() {
+        let base = base_project();
+        let mut local = base.clone();
+        local
+            .tracks
+            .push(track("Track 2", 33, 0.8, Vec::new()));
+        let mut disk = base.clone();
+        disk.tracks[0]
+            .scenes
+            .push(scene("midi/b.mid", 4.0, "Chorus"));
+
+        let merged = merge_projects(&base, &local, &disk).unwrap();
+
+        assert_eq!(merged.tracks.len(), 2);
+        assert_eq!(merged.tracks[0].scenes.len(), 2);
+        assert_eq!(merged.tracks[1].name, "Track 2");
+    }
+
+    #[test]
+    fn merge_rejects_scenes_appended_on_both_sides() {
+        let base = base_project();
+        let mut local = base.clone();
+        local.tracks[0]
+            .scenes
+            .push(scene("midi/l.mid", 4.0, "Local"));
+        let mut disk = base.clone();
+        disk.tracks[0]
+            .scenes
+            .push(scene("midi/d.mid", 4.0, "Disk"));
+
+        let result = merge_projects(&base, &local, &disk);
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn merge_keeps_disk_soundfont_and_local_loop() {
+        let base = base_project();
+        let mut local = base.clone();
+        local.loop_playback = true;
+        let mut disk = base.clone();
+        disk.soundfont = "other.sf2".to_owned();
+
+        let merged = merge_projects(&base, &local, &disk).unwrap();
+
+        assert_eq!(merged.soundfont, "other.sf2");
+        assert!(merged.loop_playback);
+    }
+
+    #[test]
+    fn merge_applies_disk_track_removal_when_local_untouched() {
+        let mut base = base_project();
+        base.tracks.push(track(
+            "Track 2",
+            33,
+            0.8,
+            vec![scene("midi/b.mid", 0.0, "Verse")],
+        ));
+        let local = base.clone();
+        let mut disk = base.clone();
+        disk.tracks.pop();
+
+        let merged = merge_projects(&base, &local, &disk).unwrap();
+
+        assert_eq!(merged.tracks.len(), 1);
+        assert_eq!(merged.tracks[0].name, "Track 1");
+    }
+
+    #[test]
+    fn merge_rejects_disk_track_removal_when_local_edited() {
+        let mut base = base_project();
+        base.tracks.push(track(
+            "Track 2",
+            33,
+            0.8,
+            vec![scene("midi/b.mid", 0.0, "Verse")],
+        ));
+        let mut local = base.clone();
+        local.tracks[1].volume = 0.4;
+        let mut disk = base.clone();
+        disk.tracks.pop();
+
+        let result = merge_projects(&base, &local, &disk);
+
+        assert!(result.is_err());
     }
 }
