@@ -449,8 +449,11 @@ impl DawApp {
     }
 
     fn rebuild(&mut self) {
-        self.reload_midi();
+        let changed_paths = self.reload_midi();
         self.apply_schedule();
+        if !changed_paths.is_empty() {
+            self.sync_editor_from_midi(&changed_paths);
+        }
     }
 
     fn refresh_tracks(&mut self) {
