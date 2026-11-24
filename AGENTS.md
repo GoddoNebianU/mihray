@@ -1,6 +1,6 @@
 # mihray — agent guide
 
-mihray is a Rust/egui DAW with up to 16 tracks, General MIDI instruments played through FluidSynth, and a timeline made of scenes whose note data lives in per-scene `.mid` files. The project is a JSON file (`project.json`) that points at those MIDI files; `track`, `scene`, and mixer edits are project metadata, while musical notes live in the MIDI files. `mihray-cli` is the agent-facing, JSON-in/JSON-out interface: it edits `project.json` and `.mid` files directly, while the GUI watches both every 100 ms (`WATCH_INTERVAL` in `src/main.rs`), reloads them without an import step, shows external note edits in an open piano roll, and records each external note write as one in-app undo step. The GUI is the only thing that plays audio; the CLI never opens the audio device.
+mihray is a Rust/egui DAW with up to 16 tracks, General MIDI instruments played through FluidSynth, and a timeline made of scenes whose note data lives in per-scene `.mid` files. The project is a JSON file (`project.json`) that points at those MIDI files; `track`, `scene`, and mixer edits are project metadata, while musical notes live in the MIDI files. `mihray-cli` is the agent-facing, JSON-in/JSON-out interface: it edits `project.json` and `.mid` files directly, while the GUI watches both every 100 ms (`WATCH_INTERVAL` in `src/main.rs`), reloads them without an import step, shows external note edits in an open piano roll, and records each external note write as one in-app undo step. The GUI is the only thing that plays audio; the CLI never opens the audio device. The CLI can also render the project offline to WAV/MP3 (`export`).
 
 ## Files and layout
 
@@ -11,6 +11,7 @@ mihray is a Rust/egui DAW with up to 16 tracks, General MIDI instruments played 
 - `src/editor.rs` — piano-roll editor and in-memory undo/redo history.
 - `src/project.rs` — `project.json` load/save, path resolution, `.mihray.lock` locking.
 - `src/midi.rs` — MIDI parse/write and beat conversion.
+- `src/render.rs` — offline WAV/MP3 renderer (FluidSynth, no audio device).
 - `src/bin/mihray-cli/` — CLI implementation (args, selectors, notes JSON, commands, errors).
 - `target/debug/mihray`, `target/debug/mihray-cli` — built binaries.
 - `tests/` — test suite; do not modify it for composition work.
@@ -92,6 +93,7 @@ Options are `--name value` or `--name=value`; values beginning with `-` are acce
 | `track add` | `[--name NAME] [--program N] [--volume F] [--muted BOOL]` | Append a track. Defaults: smallest unique `Track N`, program 0, volume 0.8, muted false. Maximum 16 tracks. At index 9, program must be 0..=8. |
 | `track set` | `--track <SEL> [--name NAME] [--program N] [--volume F] [--muted BOOL]` | Update at least one field. Track names are unique project-wide. Volume must be 0.0..=1.0. Program 0..=127, except index 9 uses 0..=8. |
 | `project set` | `[--loop BOOL] [--soundfont PATH]` | Update at least one setting. `--loop` accepts `true/false/1/0/yes/no` (case-insensitive). `--soundfont` must be non-empty. Creates `project.json` if missing. |
+| `export` | `--output <PATH> [--format wav\|mp3] [--start S] [--end S] [--sample-rate HZ]` | Render the whole timeline offline to WAV (native 16-bit stereo PCM) or MP3 (via ffmpeg). Defaults: start 0, end = timeline end, 44100 Hz, 2 s release tail. |
 
 Command-specific details:
 
@@ -102,6 +104,24 @@ Command-specific details:
 - `notes transpose` keeps note count and tempo; `clamped` counts notes whose shifted key fell outside 0..=127.
 - `scene add --start` and `scene set --start` are in **seconds** on the timeline. `notes` are in **beats**.
 - `info`'s `duration` is in seconds. A valid empty MIDI can report a tiny duration (~0.001 s) because of MIDI tick/end-event quantization.
+
+## Audio export (WAV / MP3)
+
+```bash
+CLI=./target/debug/mihray-cli
+$CLI -p /path/to/project export --output mix.wav
+$CLI -p /path/to/project export --output mix.mp3
+$CLI -p /path/to/project export --output part.wav --start 4 --end 12 --format wav
+```
+
+- **WAV** is rendered natively (16-bit stereo PCM, 44100 Hz by default) and needs no external tool.
+- **MP3** renders a temporary WAV and converts it with the system `ffmpeg` (`libmp3lame`, `-q:a 2`). If `ffmpeg` is missing the command fails with a clear error; install ffmpeg or export WAV.
+- The rendered length is `end - start + 2 s` (release tail). Default `end` is the timeline end; `--start` skips notes that begin before it. `loop_playback` is ignored: export is one pass.
+- Programs, volumes, mutes and overlapping scenes are applied. Track index 9 is the GM drum channel.
+- `--format` is inferred from the output extension (`.wav`/`.mp3`) when omitted; a conflicting explicit `--format` is `VALIDATION` (exit 4). A missing/other extension is replaced with the chosen format.
+- Output paths are relative to the CLI's cwd. The CLI takes a consistent snapshot under `.mihray.lock`, then renders without opening an audio device, so it is safe while the GUI is open. Export does not modify `project.json` or the `.mid` files.
+- Success output includes `output` (absolute), `format`, `start`, `end`, `duration`, `sample_rate`, `frames`, `bytes`.
+- **GUI:** the SoundFont row has `Export:` path, a `WAV`/`MP3` selector and an `Export` button. Rendering runs on a background thread; the status shows `导出中…`, `已导出 <n>s` or the error. Relative paths resolve against the project directory.
 
 ## Selectors (`<SEL>`)
 
@@ -274,7 +294,8 @@ The project.json watcher also reloads track/scene/mixer changes while the editor
 1. Build the whole arrangement with the CLI while the GUI is closed (the examples above are exactly this).
 2. Verify with `info` and `notes get`; check `"ok": true` and expected `note_count`.
 3. Open the GUI on the finished project. It loads the project and all referenced `.mid` files at startup. There is no import step.
-4. App-closed CLI edits have **no app-side undo history**. Before destructive calls (`notes set`, `notes clear`, `notes transpose`, or a project overwrite), save a copy of the `.mid` or capture `notes get` JSON first. After the GUI opens, only edits made while the editor is open enter the in-memory undo stack.
+4. Export a deliverable with the CLI `export --output mix.wav|mix.mp3` (or the GUI Export button); this is an offline render and needs no audio device.
+5. App-closed CLI edits have **no app-side undo history**. Before destructive calls (`notes set`, `notes clear`, `notes transpose`, or a project overwrite), save a copy of the `.mid` or capture `notes get` JSON first. After the GUI opens, only edits made while the editor is open enter the in-memory undo stack.
 
 ## Limitations and pitfalls
 
@@ -289,4 +310,5 @@ The project.json watcher also reloads track/scene/mixer changes while the editor
 - **Do not hand-edit `.mid` files while the app is running:** use the CLI so each change is a clean external step and the undo history stays coherent. Hand edits still hot-reload, but are outside the agent's step-by-step control.
 - **Hot reload is ~100 ms:** the GUI watches on a 100 ms interval and also uses that interval for idle repaints. A CLI command returning success means the files are written, not that the GUI has already repainted; wait one or two frames before asserting a visual change.
 - **`info` is lock-free:** it can observe a project/scene while another process is saving. For a consistent read under concurrent writes, retry after the writer finishes.
-- The CLI does not validate or load the SoundFont and does not play audio; playback and instrument loading are GUI/FluidSynth concerns.
+- The CLI never plays audio; realtime playback and instrument loading are GUI/FluidSynth concerns. `export` does load the SoundFont offline to render WAV/MP3, but never opens an audio device.
+- **Export encodes into a fixed format:** WAV is 16-bit stereo PCM at the chosen sample rate; MP3 requires `ffmpeg` with `libmp3lame`. A `loop_playback` project exports one pass, not an infinite loop. The 2 s release tail is included in `duration` and `frames`.

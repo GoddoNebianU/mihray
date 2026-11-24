@@ -3,9 +3,10 @@ name: mihray-compose
 description: >-
   Compose in mihray via mihray-cli: use when asked to compose in mihray, add
   an arpeggio/chords/melody to mihray, write MIDI notes to mihray, arrange a
-  track in mihray DAW, or do agent compose DAW work. Includes the build, the
-  live piano-roll loop with Ctrl+Z safety, batch composition while the app is
-  closed, selectors, notes JSON, exit codes, and pitfalls.
+  track in mihray DAW, export WAV/MP3 from mihray, or do agent compose DAW
+  work. Includes the build, the live piano-roll loop with Ctrl+Z safety, batch
+  composition while the app is closed, offline export, selectors, notes JSON,
+  exit codes, and pitfalls.
 ---
 
 # Compose in mihray
@@ -53,6 +54,22 @@ $CLI -p /tmp/my-song scene add --track Piano --name Verse
 3. Open the GUI on the finished project. MIDI files are loaded at startup; there is no import step.
 4. There is **no app-side undo** for app-closed edits. Before `notes set`, `notes clear`, `notes transpose`, or a project overwrite, capture `notes get` JSON or copy the `.mid`.
 
+## Export the result
+
+Render the whole timeline offline when the piece is ready (the GUI may stay open):
+
+```bash
+mihray-cli -p /path/project export --output mix.wav
+mihray-cli -p /path/project export --output mix.mp3          # needs ffmpeg + libmp3lame
+mihray-cli -p /path/project export --output part.wav --start 4 --end 12
+```
+
+- WAV is native 16-bit stereo PCM (44.1 kHz default); MP3 is converted with the system `ffmpeg`.
+- Length = `end - start + 2 s` release tail; default end is the timeline end. `loop_playback` does not loop the export.
+- Programs, volumes, mutes and overlapping scenes are applied. The export reads a consistent snapshot under the project lock and never opens an audio device, so it is safe while the GUI is open.
+- Output extension is normalized to the chosen format; a conflicting `--format` is `VALIDATION`. Report `ok`, `output`, `format`, `duration`, `frames`, `bytes`.
+- GUI equivalent: the SoundFont row's `Export:` path + WAV/MP3 selector + `Export` button (background thread; status shows progress/result).
+
 ## Command cheat sheet
 
 ```text
@@ -72,6 +89,8 @@ mihray-cli [-p PATH] track add [--name NAME] [--program N] [--volume F] [--muted
 mihray-cli [-p PATH] track set --track <SEL> [--name NAME] [--program N] [--volume F] [--muted BOOL]
 
 mihray-cli [-p PATH] project set [--loop BOOL] [--soundfont PATH]
+
+mihray-cli [-p PATH] export --output <PATH> [--format wav|mp3] [--start S] [--end S] [--sample-rate HZ]
 ```
 
 Defaults and constraints:
