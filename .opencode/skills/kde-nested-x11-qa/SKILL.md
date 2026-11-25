@@ -27,6 +27,9 @@ Private KWin Wayland session + XWayland + XTEST. The real session (e.g.
 ```bash
 cd /home/goddonebianu/Code/mihray
 bash scripts/qa/run.sh smoke
+
+# If PipeWire/Pulse stream creation hangs, force a silent ALSA null sink:
+ALSA_CONFIG_PATH=$PWD/scripts/qa/alsa-null.conf bash scripts/qa/run.sh smoke
 ```
 
 The script re-execs itself under `dbus-run-session`, starts:
@@ -117,7 +120,15 @@ run under the artifact dir, never in the repo or `/tmp/mihray_demo`.
   for the id; do not screenshot before the client is mapped.
 - **Audio/startup failures**: the app exits if CPAL finds no output device.
   Its stderr is always in `<artifact-dir>/app.log`; report it, do not patch
-  the app to work around it.
+  the app to work around it. On machines where PipeWire/Pulse stream creation
+  hangs during startup, run the harness with
+  `ALSA_CONFIG_PATH=$PWD/scripts/qa/alsa-null.conf`; this makes audio silent
+  but keeps all GUI behavior testable.
+- **Scenario coverage**: `features` exercises the current GUI batch (scene
+  thumbnails, solo/mute, project BPM/key, timeline and piano-roll ruler
+  seek/play, bottom horizontal scrollbar, right-click multi-note delete, and
+  piano-key feedback). `editor-tools`, `layout-guards`, `agent-live`,
+  `agent-structural`, and `export` remain regression scenarios.
 - **Build**: the harness runs `cargo build --offline` only when the binary is
   missing or older than `src/`, `Cargo.toml`, `Cargo.lock`. Source is never
   edited.

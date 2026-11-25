@@ -147,6 +147,146 @@ pub struct TrackState {
     pub program: u8,
     pub volume: f32,
     pub muted: bool,
+    pub solo: bool,
+    pub channel: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PreviewVoice {
+    channel: u8,
+    key: u8,
+    deadline: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreviewCommand {
+    On {
+        channel: u8,
+        key: u8,
+        velocity: u8,
+        deadline: u64,
+    },
+    #[allow(dead_code)]
+    Off {
+        channel: u8,
+        key: u8,
+    },
+    CancelAll,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreviewAction {
+    NoteOn {
+        channel: u8,
+        key: u8,
+        velocity: u8,
+    },
+    NoteOff {
+        channel: u8,
+        key: u8,
+    },
+}
+
+#[derive(Debug, Default)]
+struct PreviewQueue {
+    voices: Vec<PreviewVoice>,
+    commands: Vec<PreviewCommand>,
+}
+
+impl PreviewQueue {
+    fn on(&mut self, channel: u8, key: u8, velocity: u8, deadline: u64) {
+        self.commands.push(PreviewCommand::On {
+            channel,
+            key,
+            velocity,
+            deadline,
+        });
+    }
+
+    #[allow(dead_code)]
+    fn off(&mut self, channel: u8, key: u8) {
+        self.commands.push(PreviewCommand::Off { channel, key });
+    }
+
+    fn cancel_all(&mut self) {
+        self.commands.push(PreviewCommand::CancelAll);
+    }
+
+    /// 清空所有预览（pause/stop/seek/set_schedule 调用；音频随后由 all_sounds_off 静音）。
+    fn clear(&mut self) {
+        self.voices.clear();
+        self.commands.clear();
+    }
+
+    /// 音频回调推进：先处理到期音符，再排空命令，最后再检查一次零长度预览。
+    fn advance(&mut self, now: u64) -> Vec<PreviewAction> {
+        let mut actions = Vec::new();
+        self.expire(now, &mut actions);
+        for command in std::mem::take(&mut self.commands) {
+            match command {
+                PreviewCommand::On {
+                    channel,
+                    key,
+                    velocity,
+                    deadline,
+                } => {
+                    if let Some(index) = self
+                        .voices
+                        .iter()
+                        .position(|voice| voice.channel == channel && voice.key == key)
+                    {
+                        self.voices.remove(index);
+                        actions.push(PreviewAction::NoteOff { channel, key });
+                    }
+                    actions.push(PreviewAction::NoteOn {
+                        channel,
+                        key,
+                        velocity,
+                    });
+                    self.voices.push(PreviewVoice {
+                        channel,
+                        key,
+                        deadline,
+                    });
+                }
+                PreviewCommand::Off { channel, key } => {
+                    if let Some(index) = self
+                        .voices
+                        .iter()
+                        .position(|voice| voice.channel == channel && voice.key == key)
+                    {
+                        self.voices.remove(index);
+                        actions.push(PreviewAction::NoteOff { channel, key });
+                    }
+                }
+                PreviewCommand::CancelAll => {
+                    for voice in self.voices.drain(..) {
+                        actions.push(PreviewAction::NoteOff {
+                            channel: voice.channel,
+                            key: voice.key,
+                        });
+                    }
+                }
+            }
+        }
+        self.expire(now, &mut actions);
+        actions
+    }
+
+    fn expire(&mut self, now: u64, actions: &mut Vec<PreviewAction>) {
+        let mut index = 0;
+        while index < self.voices.len() {
+            if self.voices[index].deadline <= now {
+                let voice = self.voices.remove(index);
+                actions.push(PreviewAction::NoteOff {
+                    channel: voice.channel,
+                    key: voice.key,
+                });
+            } else {
+                index += 1;
+            }
+        }
+    }
 }
 
 struct State {
@@ -157,17 +297,50 @@ struct State {
     playing: bool,
     loop_playback: bool,
     tracks: Vec<TrackState>,
+    previews: PreviewQueue,
+    rendered_samples: u64,
 }
 
-/// 把每个 scene 的相对时间平移到时间线绝对时间，并按时间排序。
+fn removed_channels(previous: &[TrackState], tracks: &[TrackState]) -> [bool; 16] {
+    let mut old = [false; 16];
+    let mut new = [false; 16];
+    for track in previous {
+        old[usize::from(track.channel.min(15))] = true;
+    }
+    for track in tracks {
+        new[usize::from(track.channel.min(15))] = true;
+    }
+    let mut removed = [false; 16];
+    for channel in 0..16 {
+        removed[channel] = old[channel] && !new[channel];
+    }
+    removed
+}
+
+fn track_audible(tracks: &[TrackState], index: usize) -> bool {
+    let Some(track) = tracks.get(index) else {
+        return false;
+    };
+    let any_solo = tracks.iter().any(|track| track.solo);
+    !track.muted && (!any_solo || track.solo)
+}
+
+/// 把每个 scene 的拍时间按工程 BPM 平移到时间线绝对秒，并按时间排序。
 pub fn build_schedule<'a>(
     scenes: impl IntoIterator<Item = (usize, f64, &'a ParsedMidi)>,
+    project_bpm: f64,
 ) -> Vec<ScheduledEvent> {
+    let bpm = if project_bpm.is_finite() && project_bpm > 0.0 {
+        project_bpm
+    } else {
+        120.0
+    };
+    let seconds_per_beat = 60.0 / bpm;
     let mut events = Vec::new();
     for (track, start, midi) in scenes {
         for timed in &midi.events {
             events.push(ScheduledEvent {
-                time: start + timed.time,
+                time: start + timed.beat * seconds_per_beat,
                 track,
                 event: timed.event.clone(),
             });
@@ -226,6 +399,8 @@ impl Engine {
             playing: false,
             loop_playback: false,
             tracks: Vec::new(),
+            previews: PreviewQueue::default(),
+            rendered_samples: 0,
         }));
 
         let callback_state = Arc::clone(&state);
@@ -245,19 +420,34 @@ impl Engine {
                     }
                     {
                         let mut state = callback_state.lock().unwrap();
+                        let rendered_samples = state.rendered_samples;
+                        let preview_actions = state.previews.advance(rendered_samples);
+                        for action in preview_actions {
+                            match action {
+                                PreviewAction::NoteOn {
+                                    channel,
+                                    key,
+                                    velocity,
+                                } => callback_synth.dispatch(
+                                    usize::from(channel),
+                                    &NoteEvent::NoteOn { key, velocity },
+                                ),
+                                PreviewAction::NoteOff { channel, key } => callback_synth
+                                    .dispatch(usize::from(channel), &NoteEvent::NoteOff { key }),
+                            }
+                        }
                         if state.playing && state.duration > 0.0 {
                             let end = state.position + frames as f64 / sample_rate;
                             while state.next_event < state.events.len()
                                 && state.events[state.next_event].time < end
                             {
                                 let scheduled = &state.events[state.next_event];
-                                if scheduled.track < 16
-                                    && state
-                                        .tracks
-                                        .get(scheduled.track)
-                                        .is_some_and(|track| !track.muted)
-                                {
-                                    callback_synth.dispatch(scheduled.track, &scheduled.event);
+                                if track_audible(&state.tracks, scheduled.track) {
+                                    let channel = state.tracks[scheduled.track].channel.min(15);
+                                    callback_synth.dispatch(
+                                        usize::from(channel),
+                                        &scheduled.event,
+                                    );
                                 }
                                 state.next_event += 1;
                             }
@@ -273,6 +463,8 @@ impl Engine {
                                 callback_synth.all_sounds_off(None);
                             }
                         }
+                        state.rendered_samples =
+                            state.rendered_samples.saturating_add(frames as u64);
                     }
                     callback_synth.render(frames, &mut left[..frames], &mut right[..frames]);
                     for frame in 0..frames {
@@ -315,6 +507,7 @@ impl Engine {
             state.events = events;
             state.duration = duration;
             state.next_event = events_after(&state.events, state.position);
+            state.previews.clear();
         }
         self.apply_tracks(&tracks);
         self.synth.all_sounds_off(None);
@@ -336,21 +529,75 @@ impl Engine {
             state.tracks = tracks.to_vec();
             previous
         };
-        for (channel, track) in tracks.iter().take(16).enumerate() {
-            let prev = previous.get(channel);
-            if prev.is_none_or(|prev| prev.program != track.program) {
+        let any_solo_before = previous.iter().any(|track| track.solo);
+        let any_solo_now = tracks.iter().any(|track| track.solo);
+        let mut silenced = [false; 16];
+        for (index, track) in tracks.iter().take(16).enumerate() {
+            let channel = usize::from(track.channel.min(15));
+            let prev = previous.get(index);
+            let prev_channel = prev.map(|prev| usize::from(prev.channel.min(15)));
+            let channel_changed = prev_channel != Some(channel);
+            if channel_changed || prev.is_none_or(|prev| prev.program != track.program) {
                 self.synth.program(channel, track.program);
             }
             let volume = (track.volume.clamp(0.0, 1.0) * 127.0).round() as u8;
-            if prev.is_none_or(|prev| {
-                (prev.volume.clamp(0.0, 1.0) * 127.0).round() as u8 != volume
-            }) {
+            if channel_changed
+                || prev.is_none_or(|prev| {
+                    (prev.volume.clamp(0.0, 1.0) * 127.0).round() as u8 != volume
+                })
+            {
                 self.synth.cc(channel, 7, volume);
             }
-            if track.muted && !prev.is_some_and(|prev| prev.muted) {
+            if let (Some(prev_channel), true) = (prev_channel, channel_changed) {
+                if prev_channel != channel {
+                    silenced[prev_channel] = true;
+                }
+            }
+            let prev_audible =
+                prev.is_some_and(|prev| !prev.muted && (!any_solo_before || prev.solo));
+            let now_audible = !track.muted && (!any_solo_now || track.solo);
+            if prev_audible && !now_audible {
+                silenced[channel] = true;
+            }
+        }
+        for (channel, removed) in removed_channels(&previous, tracks).iter().enumerate() {
+            if *removed {
+                silenced[channel] = true;
+            }
+        }
+        for (channel, silenced) in silenced.iter().enumerate() {
+            if *silenced {
                 self.synth.all_sounds_off(Some(channel));
             }
         }
+    }
+
+    /// 排队一个预览音符；真正的 FluidSynth 调用只发生在音频回调里。
+    pub fn preview_on(&self, channel: u8, key: u8, velocity: u8, duration: f64) {
+        let mut state = self.state.lock().unwrap();
+        let frames = if duration.is_finite() && duration > 0.0 {
+            (duration * self.sample_rate).ceil().min(u64::MAX as f64) as u64
+        } else {
+            0
+        };
+        let deadline = state.rendered_samples.saturating_add(frames);
+        state.previews.on(
+            channel.min(15),
+            key.min(127),
+            velocity.clamp(1, 127),
+            deadline,
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn preview_off(&self, channel: u8, key: u8) {
+        let mut state = self.state.lock().unwrap();
+        state.previews.off(channel.min(15), key.min(127));
+    }
+
+    pub fn preview_cancel_all(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.previews.cancel_all();
     }
 
     pub fn play(&self) {
@@ -363,7 +610,11 @@ impl Engine {
     }
 
     pub fn pause(&self) {
-        self.state.lock().unwrap().playing = false;
+        {
+            let mut state = self.state.lock().unwrap();
+            state.playing = false;
+            state.previews.clear();
+        }
         self.synth.all_sounds_off(None);
     }
 
@@ -373,6 +624,7 @@ impl Engine {
             state.playing = false;
             state.position = 0.0;
             state.next_event = 0;
+            state.previews.clear();
         }
         self.synth.all_sounds_off(None);
     }
@@ -389,6 +641,7 @@ impl Engine {
         let mut state = self.state.lock().unwrap();
         state.position = position.clamp(0.0, state.duration);
         state.next_event = events_after(&state.events, state.position);
+        state.previews.clear();
         drop(state);
         self.synth.all_sounds_off(None);
     }
@@ -420,25 +673,157 @@ mod tests {
         let first = ParsedMidi {
             events: vec![TimedEvent {
                 time: 2.0,
+                beat: 4.0,
                 event: NoteEvent::NoteOn { key: 60, velocity: 90 },
             }],
             duration: 2.0,
+            duration_beats: 4.0,
             ..Default::default()
         };
         let second = ParsedMidi {
             events: vec![TimedEvent {
                 time: 0.5,
+                beat: 1.0,
                 event: NoteEvent::NoteOff { key: 62 },
             }],
             duration: 0.5,
+            duration_beats: 1.0,
             ..Default::default()
         };
-        let events = build_schedule([(0, 10.0, &first), (1, 10.0, &second)]);
+        let events = build_schedule([(0, 10.0, &first), (1, 10.0, &second)], 120.0);
         assert_eq!(events.len(), 2);
         assert!((events[0].time - 10.5).abs() < 1e-9);
         assert_eq!(events[0].track, 1);
         assert!((events[1].time - 12.0).abs() < 1e-9);
         assert_eq!(events[1].track, 0);
+    }
+
+    #[test]
+    fn schedule_uses_project_bpm_not_file_time() {
+        let midi = ParsedMidi {
+            events: vec![TimedEvent {
+                time: 99.0,
+                beat: 1.0,
+                event: NoteEvent::NoteOn { key: 60, velocity: 90 },
+            }],
+            ..Default::default()
+        };
+        let slow = build_schedule([(0, 2.0, &midi)], 60.0);
+        let fast = build_schedule([(0, 2.0, &midi)], 120.0);
+        assert!((slow[0].time - 3.0).abs() < 1e-9);
+        assert!((fast[0].time - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn preview_deadline_sends_note_off_without_transport() {
+        let mut previews = PreviewQueue::default();
+        previews.on(2, 60, 100, 100);
+        assert_eq!(
+            previews.advance(0),
+            vec![PreviewAction::NoteOn {
+                channel: 2,
+                key: 60,
+                velocity: 100
+            }]
+        );
+        assert!(previews.advance(99).is_empty());
+        assert_eq!(
+            previews.advance(100),
+            vec![PreviewAction::NoteOff {
+                channel: 2,
+                key: 60
+            }]
+        );
+    }
+
+    #[test]
+    fn preview_retrigger_sends_off_before_on() {
+        let mut previews = PreviewQueue::default();
+        previews.on(2, 60, 100, 100);
+        assert_eq!(previews.advance(0).len(), 1);
+        previews.on(2, 60, 110, 200);
+        assert_eq!(
+            previews.advance(50),
+            vec![
+                PreviewAction::NoteOff {
+                    channel: 2,
+                    key: 60
+                },
+                PreviewAction::NoteOn {
+                    channel: 2,
+                    key: 60,
+                    velocity: 110
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn preview_cancel_all_flushes_active_voices() {
+        let mut previews = PreviewQueue::default();
+        previews.on(2, 60, 100, 1000);
+        previews.on(3, 62, 100, 1000);
+        assert_eq!(previews.advance(0).len(), 2);
+        previews.cancel_all();
+        assert_eq!(
+            previews.advance(1),
+            vec![
+                PreviewAction::NoteOff {
+                    channel: 2,
+                    key: 60
+                },
+                PreviewAction::NoteOff {
+                    channel: 3,
+                    key: 62
+                },
+            ]
+        );
+        assert!(previews.advance(2).is_empty());
+    }
+
+    #[test]
+    fn preview_clear_drops_pending_commands() {
+        let mut previews = PreviewQueue::default();
+        previews.on(2, 60, 100, 10);
+        previews.clear();
+        assert!(previews.advance(0).is_empty());
+    }
+
+    #[test]
+    fn removed_channels_uses_channel_identity_not_trailing_index() {
+        let track = |channel: u8| TrackState {
+            program: 0,
+            volume: 0.8,
+            muted: false,
+            solo: false,
+            channel,
+        };
+        let previous = vec![track(0), track(1), track(2)];
+        let after_middle_delete = vec![track(0), track(2)];
+        let removed = removed_channels(&previous, &after_middle_delete);
+        assert!(!removed[0]);
+        assert!(removed[1], "deleted middle channel 1 must be silenced");
+        assert!(!removed[2], "surviving channel 2 must not be silenced");
+    }
+
+    #[test]
+    fn zero_length_preview_turns_off_in_same_block() {
+        let mut previews = PreviewQueue::default();
+        previews.on(2, 60, 100, 0);
+        assert_eq!(
+            previews.advance(0),
+            vec![
+                PreviewAction::NoteOn {
+                    channel: 2,
+                    key: 60,
+                    velocity: 100
+                },
+                PreviewAction::NoteOff {
+                    channel: 2,
+                    key: 60
+                },
+            ]
+        );
     }
 
     #[test]
@@ -476,6 +861,14 @@ mod tests {
         ];
         assert_eq!(events_after(&events, 0.5), 0);
         assert_eq!(events_after(&events, 1.0 + 1e-9), 1);
+    }
+
+    #[test]
+    #[ignore = "requires audio device and soundfont"]
+    fn engine_opens_output_device() {
+        let engine = Engine::new(Path::new("/usr/share/soundfonts/FluidR3_GM.sf2"), None)
+            .expect("open output device");
+        assert!(engine.sample_rate() > 0);
     }
 
     #[test]

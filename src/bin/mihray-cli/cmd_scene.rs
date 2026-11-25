@@ -17,8 +17,14 @@ pub fn add(invocation: &Invocation) -> Result<Value, CliError> {
     let name = resolve_scene_name(&project.tracks[track_index], &invocation.opts)?;
     let start = scene_start(&invocation.opts)?.unwrap_or(0.0);
     let scene_index = project.tracks[track_index].scenes.len();
-    let (file, resolved, created) =
-        resolve_scene_file(&project, &project_path, track_index, scene_index, &invocation.opts)?;
+    let (file, resolved, created) = resolve_scene_file(
+        &project,
+        &project_path,
+        track_index,
+        scene_index,
+        &invocation.opts,
+        project.bpm,
+    )?;
 
     project.tracks[track_index].scenes.push(Scene {
         name,
@@ -129,6 +135,28 @@ pub fn set(invocation: &Invocation) -> Result<Value, CliError> {
     ))
 }
 
+pub fn delete(invocation: &Invocation) -> Result<Value, CliError> {
+    let project_path = project_io::resolve_project_path(invocation.project.as_deref());
+    let _lock = project_io::lock(&project_path)?;
+    let mut project = project_io::load_or_default(&project_path)?;
+    let track_index = selectors::resolve_track(&project, invocation.opts.require("track")?)?;
+    let scene_index =
+        selectors::resolve_scene(&project.tracks[track_index], invocation.opts.require("scene")?)?;
+
+    let scene = project.tracks[track_index].scenes.remove(scene_index);
+    project_io::save(&project_path, &project)?;
+
+    let track = &project.tracks[track_index];
+    Ok(scene_payload(
+        "scene.delete",
+        track_index,
+        track,
+        scene_index,
+        &scene,
+        Some(true),
+    ))
+}
+
 fn resolve_scene_name(track: &Track, opts: &Opts) -> Result<String, CliError> {
     match opts.get("name") {
         Some(name) => {
@@ -171,6 +199,7 @@ fn resolve_scene_file(
     track_index: usize,
     scene_index: usize,
     opts: &Opts,
+    bpm: f64,
 ) -> Result<(String, PathBuf, bool), CliError> {
     if let Some(file) = opts.get("file") {
         if file.trim().is_empty() {
@@ -186,7 +215,7 @@ fn resolve_scene_file(
         let created = if resolved.exists() {
             false
         } else {
-            create_empty_midi(&resolved)?;
+            create_empty_midi(&resolved, bpm)?;
             true
         };
         return Ok((file.to_owned(), resolved, created));
@@ -198,7 +227,7 @@ fn resolve_scene_file(
         let resolved = project_io::scene_path(project_path, &candidate);
         if !resolved.exists() && !project_io::scene_referenced(project, project_path, &resolved, None)
         {
-            create_empty_midi(&resolved)?;
+            create_empty_midi(&resolved, bpm)?;
             return Ok((candidate, resolved, true));
         }
         attempt += 1;
@@ -208,8 +237,8 @@ fn resolve_scene_file(
     }
 }
 
-fn create_empty_midi(path: &Path) -> Result<(), CliError> {
-    midi::write_notes(path, &[], 120.0, 480).map_err(CliError::io)
+fn create_empty_midi(path: &Path, bpm: f64) -> Result<(), CliError> {
+    midi::write_notes(path, &[], bpm, 480).map_err(CliError::io)
 }
 
 fn scene_payload(

@@ -1,3 +1,4 @@
+use mihray::project;
 use serde_json::{json, Value};
 
 use crate::args::{self, Invocation};
@@ -9,9 +10,13 @@ pub fn set(invocation: &Invocation) -> Result<Value, CliError> {
     let _lock = project_io::lock(&project_path)?;
     let mut project = project_io::load_or_default(&project_path)?;
 
-    if !invocation.opts.has("loop") && !invocation.opts.has("soundfont") {
+    if !invocation.opts.has("loop")
+        && !invocation.opts.has("soundfont")
+        && !invocation.opts.has("bpm")
+        && !invocation.opts.has("key")
+    {
         return Err(CliError::usage(
-            "project set requires at least one of --loop, --soundfont",
+            "project set requires at least one of --loop, --soundfont, --bpm, --key",
         ));
     }
 
@@ -31,6 +36,30 @@ pub fn set(invocation: &Invocation) -> Result<Value, CliError> {
             changed = true;
         }
     }
+    if let Some(bpm) = args::opt_f64(&invocation.opts, "bpm")? {
+        if !(20.0..=400.0).contains(&bpm) {
+            return Err(
+                CliError::validation("--bpm must be in 20..=400").with_field("bpm")
+            );
+        }
+        if project.bpm != bpm {
+            project.bpm = bpm;
+            changed = true;
+        }
+    }
+    if let Some(key) = invocation.opts.get("key") {
+        if !project::is_valid_key(key) {
+            return Err(CliError::validation(format!(
+                "--key must be one of {}",
+                project::KEY_SIGNATURES.join(", ")
+            ))
+            .with_field("key"));
+        }
+        if project.key != key {
+            project.key = key.to_owned();
+            changed = true;
+        }
+    }
 
     project_io::save(&project_path, &project)?;
 
@@ -39,6 +68,8 @@ pub fn set(invocation: &Invocation) -> Result<Value, CliError> {
         "command": "project.set",
         "loop": project.loop_playback,
         "soundfont": project.soundfont,
+        "bpm": project.bpm,
+        "key": project.key,
         "changed": changed,
     }))
 }

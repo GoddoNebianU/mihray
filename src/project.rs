@@ -6,6 +6,59 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 pub const DEFAULT_SOUNDFONT: &str = "/usr/share/soundfonts/FluidR3_GM.sf2";
 pub const MAX_TRACKS: usize = 16;
 
+/// 工程 transport 的默认速度（BPM）。
+pub const DEFAULT_BPM: f64 = 120.0;
+/// 工程调号的默认值。
+pub const DEFAULT_KEY: &str = "C";
+
+/// 支持的调号白名单（大调 + 小调），与 ScoreScript 保持一致。
+pub const KEY_SIGNATURES: [&str; 30] = [
+    "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "Abm",
+    "Ebm", "Bbm", "Fm", "Cm", "Gm", "Dm", "Am", "Em", "Bm", "F#m", "C#m", "G#m", "D#m", "A#m",
+];
+
+pub fn is_valid_key(name: &str) -> bool {
+    KEY_SIGNATURES.contains(&name)
+}
+
+/// 调号 -> (升降号数量, 是否小调)。负数表示降号。
+pub fn key_signature(name: &str) -> Option<(i8, bool)> {
+    let signature = match name {
+        "Cb" => (-7, false),
+        "Gb" => (-6, false),
+        "Db" => (-5, false),
+        "Ab" => (-4, false),
+        "Eb" => (-3, false),
+        "Bb" => (-2, false),
+        "F" => (-1, false),
+        "C" => (0, false),
+        "G" => (1, false),
+        "D" => (2, false),
+        "A" => (3, false),
+        "E" => (4, false),
+        "B" => (5, false),
+        "F#" => (6, false),
+        "C#" => (7, false),
+        "Abm" => (-7, true),
+        "Ebm" => (-6, true),
+        "Bbm" => (-5, true),
+        "Fm" => (-4, true),
+        "Cm" => (-3, true),
+        "Gm" => (-2, true),
+        "Dm" => (-1, true),
+        "Am" => (0, true),
+        "Em" => (1, true),
+        "Bm" => (2, true),
+        "F#m" => (3, true),
+        "C#m" => (4, true),
+        "G#m" => (5, true),
+        "D#m" => (6, true),
+        "A#m" => (7, true),
+        _ => return None,
+    };
+    Some(signature)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Project {
@@ -13,6 +66,10 @@ pub struct Project {
     pub soundfont: String,
     /// 播放到末尾后回到开头。
     pub loop_playback: bool,
+    /// 工程 transport 速度，单位 BPM；播放/渲染的唯一时间权威。
+    pub bpm: f64,
+    /// 工程调号，见 [`KEY_SIGNATURES`]。
+    pub key: String,
     pub tracks: Vec<Track>,
 }
 
@@ -21,6 +78,8 @@ impl Default for Project {
         Self {
             soundfont: DEFAULT_SOUNDFONT.to_owned(),
             loop_playback: false,
+            bpm: DEFAULT_BPM,
+            key: DEFAULT_KEY.to_owned(),
             tracks: Vec::new(),
         }
     }
@@ -35,7 +94,21 @@ pub struct Track {
     /// 0.0..=1.0，通过 CC7 控制轨道音量。
     pub volume: f32,
     pub muted: bool,
+    /// 独奏；任意轨道 solo 时，未 solo 的轨道都不发声。
+    pub solo: bool,
+    /// 稳定的 MIDI 通道 0..=15。`None` 表示沿用旧的“通道 = 轨道索引”行为。
+    pub channel: Option<u8>,
     pub scenes: Vec<Scene>,
+}
+
+impl Track {
+    /// 稳定通道：显式 `channel` 优先，否则回退到轨道索引并夹到 0..=15。
+    pub fn effective_channel(&self, index: usize) -> u8 {
+        match self.channel {
+            Some(channel) => channel.min(15),
+            None => (index.min(15)) as u8,
+        }
+    }
 }
 
 impl Default for Track {
@@ -45,9 +118,74 @@ impl Default for Track {
             program: 0,
             volume: 0.8,
             muted: false,
+            solo: false,
+            channel: None,
             scenes: Vec::new(),
         }
     }
+}
+
+/// 轨道是否可听：未静音，且在没有 solo 时全部可听、有 solo 时只有 solo 可听。
+/// MIDI channel 9 is the GM drum channel: programs above 8 select no valid kit.
+/// Engine and offline render must clamp identically.
+pub fn clamp_program_for_channel(channel: u8, program: u8) -> u8 {
+    let program = program.min(127);
+    if channel == 9 {
+        program.min(8)
+    } else {
+        program
+    }
+}
+
+pub fn is_track_audible(tracks: &[Track], index: usize) -> bool {
+    let Some(track) = tracks.get(index) else {
+        return false;
+    };
+    let any_solo = tracks.iter().any(|track| track.solo);
+    !track.muted && (!any_solo || track.solo)
+}
+
+/// 为缺失通道的轨道分配稳定的 0..=15 通道。
+///
+/// 唯一显式通道保持不变，因此删除轨道不会让其他轨道被“换乐器”；重复或越界的
+/// 显式通道视为缺失。缺失通道优先使用轨道索引（保留旧工程“轨道 9 = 鼓通道 9”
+/// 的语义），被占用时取最小空闲通道。
+pub fn normalize_channels(project: &mut Project) {
+    let mut used = [false; 16];
+    let mut keep: Vec<Option<u8>> = vec![None; project.tracks.len()];
+    for (index, track) in project.tracks.iter().enumerate() {
+        if let Some(channel) = track.channel {
+            let slot = channel as usize;
+            if slot < 16 && !used[slot] {
+                used[slot] = true;
+                keep[index] = Some(channel);
+            }
+        }
+    }
+    for (index, track) in project.tracks.iter_mut().enumerate() {
+        if let Some(channel) = keep[index] {
+            track.channel = Some(channel);
+            continue;
+        }
+        let preferred = index.min(15);
+        let channel = if used[preferred] {
+            (0..16).find(|&channel| !used[channel]).unwrap_or(preferred)
+        } else {
+            preferred
+        };
+        used[channel] = true;
+        track.channel = Some(channel as u8);
+    }
+}
+
+fn normalize_settings(project: &mut Project) {
+    if !project.bpm.is_finite() || project.bpm <= 0.0 {
+        project.bpm = DEFAULT_BPM;
+    }
+    if !is_valid_key(&project.key) {
+        project.key = DEFAULT_KEY.to_owned();
+    }
+    normalize_channels(project);
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,8 +235,10 @@ pub fn fingerprint(path: &Path) -> Option<Fingerprint> {
 pub fn load(path: &Path) -> Result<Project, String> {
     let text = fs::read_to_string(path)
         .map_err(|e| format!("读取工程 {} 失败: {e}", path.display()))?;
-    serde_json::from_str(&text)
-        .map_err(|e| format!("解析工程 {} 失败: {e}", path.display()))
+    let mut project: Project = serde_json::from_str(&text)
+        .map_err(|e| format!("解析工程 {} 失败: {e}", path.display()))?;
+    normalize_settings(&mut project);
+    Ok(project)
 }
 
 /// 临时文件 + 原子重命名：外部编辑器不会读到半截 JSON。
@@ -236,11 +376,15 @@ mod tests {
         let project = Project {
             soundfont: DEFAULT_SOUNDFONT.to_owned(),
             loop_playback: true,
+            bpm: DEFAULT_BPM,
+            key: DEFAULT_KEY.to_owned(),
             tracks: vec![Track {
                 name: "Drums".to_owned(),
                 program: 10,
                 volume: 0.5,
                 muted: true,
+                solo: false,
+                channel: Some(0),
                 scenes: vec![Scene {
                     name: "verse".to_owned(),
                     file: "midi/drums.mid".to_owned(),
@@ -281,9 +425,136 @@ mod tests {
     fn missing_fields_use_defaults() {
         let project: Project = serde_json::from_str(r#"{"tracks":[{}]}"#).unwrap();
         assert_eq!(project.soundfont, DEFAULT_SOUNDFONT);
+        assert_eq!(project.bpm, DEFAULT_BPM);
+        assert_eq!(project.key, DEFAULT_KEY);
         assert_eq!(project.tracks[0].program, 0);
         assert!((project.tracks[0].volume - 0.8).abs() < f32::EPSILON);
+        assert!(!project.tracks[0].solo);
+        assert_eq!(project.tracks[0].channel, None);
         assert!(project.tracks[0].scenes.is_empty());
+    }
+
+    #[test]
+    fn legacy_load_defaults_transport_fields_and_normalizes_channels() {
+        let dir = unique_lock_dir("legacy-defaults");
+        let path = dir.join("project.json");
+        fs::write(
+            &path,
+            r#"{"tracks":[{"name":"A"},{"name":"B","solo":true}]}"#,
+        )
+        .unwrap();
+        let project = load(&path).unwrap();
+        assert_eq!(project.bpm, DEFAULT_BPM);
+        assert_eq!(project.key, DEFAULT_KEY);
+        assert_eq!(project.tracks[0].channel, Some(0));
+        assert_eq!(project.tracks[1].channel, Some(1));
+        assert!(project.tracks[1].solo);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn key_signatures_cover_whitelist() {
+        assert_eq!(key_signature("C"), Some((0, false)));
+        assert_eq!(key_signature("F#"), Some((6, false)));
+        assert_eq!(key_signature("Cm"), Some((-3, true)));
+        assert_eq!(key_signature("A#m"), Some((7, true)));
+        assert!(key_signature("H").is_none());
+        assert!(is_valid_key("Bb"));
+        assert!(!is_valid_key("bb"));
+    }
+
+    fn channel_track(name: &str) -> Track {
+        Track {
+            name: name.to_owned(),
+            ..Track::default()
+        }
+    }
+
+    #[test]
+    fn normalize_channels_preserves_drum_channel_and_unique_indices() {
+        let mut project = Project {
+            tracks: (0..10).map(|index| channel_track(&format!("T{index}"))).collect(),
+            ..Project::default()
+        };
+        normalize_channels(&mut project);
+        let channels: Vec<u8> = project
+            .tracks
+            .iter()
+            .map(|track| track.channel.unwrap())
+            .collect();
+        assert_eq!(channels, (0..10).collect::<Vec<u8>>());
+        assert_eq!(project.tracks[9].effective_channel(9), 9);
+    }
+
+    #[test]
+    fn normalize_channels_is_stable_across_deletion() {
+        let mut project = Project {
+            tracks: (0..4).map(|index| channel_track(&format!("T{index}"))).collect(),
+            ..Project::default()
+        };
+        normalize_channels(&mut project);
+        project.tracks.remove(1);
+        normalize_channels(&mut project);
+        let channels: Vec<u8> = project
+            .tracks
+            .iter()
+            .map(|track| track.channel.unwrap())
+            .collect();
+        assert_eq!(channels, vec![0, 2, 3]);
+    }
+
+    #[test]
+    fn normalize_channels_avoid_collisions_and_keep_explicit() {
+        let mut second = channel_track("B");
+        second.channel = Some(0);
+        let mut project = Project {
+            tracks: vec![channel_track("A"), second, channel_track("C")],
+            ..Project::default()
+        };
+        normalize_channels(&mut project);
+        assert_eq!(project.tracks[0].channel, Some(1));
+        assert_eq!(project.tracks[1].channel, Some(0));
+        assert_eq!(project.tracks[2].channel, Some(2));
+    }
+
+    #[test]
+    fn normalize_channels_reassigns_duplicate_explicit_channels() {
+        let mut first = channel_track("A");
+        first.channel = Some(0);
+        let mut duplicate = channel_track("B");
+        duplicate.channel = Some(0);
+        let mut third = channel_track("C");
+        third.channel = Some(1);
+        let mut project = Project {
+            tracks: vec![first, duplicate, third],
+            ..Project::default()
+        };
+        normalize_channels(&mut project);
+        let channels: Vec<Option<u8>> = project.tracks.iter().map(|track| track.channel).collect();
+        assert_eq!(channels, vec![Some(0), Some(2), Some(1)]);
+        let unique: std::collections::HashSet<u8> = channels.into_iter().flatten().collect();
+        assert_eq!(unique.len(), 3, "channels must stay unique");
+    }
+
+    #[test]
+    fn audibility_matrix_handles_mute_and_solo() {
+        let mut tracks = vec![channel_track("A"), channel_track("B"), channel_track("C")];
+        assert!(is_track_audible(&tracks, 0));
+        assert!(is_track_audible(&tracks, 2));
+
+        tracks[0].muted = true;
+        assert!(!is_track_audible(&tracks, 0));
+        assert!(is_track_audible(&tracks, 2));
+
+        tracks[1].solo = true;
+        assert!(!is_track_audible(&tracks, 0));
+        assert!(is_track_audible(&tracks, 1));
+        assert!(!is_track_audible(&tracks, 2));
+
+        tracks[1].muted = true;
+        assert!(!is_track_audible(&tracks, 1));
+
+        assert!(!is_track_audible(&tracks, 99));
     }
 
     fn unique_lock_dir(tag: &str) -> PathBuf {

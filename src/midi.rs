@@ -20,7 +20,10 @@ pub enum NoteEvent {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TimedEvent {
+    /// 文件自身 tempo 下的秒时间，仅用于文件 tempo 元数据。
     pub time: f64,
+    /// 拍时间（四分音符为一拍），播放/渲染调度的唯一时间依据。
+    pub beat: f64,
     pub event: NoteEvent,
 }
 
@@ -41,10 +44,12 @@ impl MidiNote {
 
 #[derive(Debug, Clone)]
 pub struct ParsedMidi {
-    /// 给播放引擎使用的时间轴事件（秒）。
+    /// 文件自身 tempo 下的时间轴事件（秒 + 拍）。
     pub events: Vec<TimedEvent>,
-    /// 最后一个事件的时间，用作时间线上片段长度。
+    /// 最后一个事件在文件 tempo 下的秒时间，仅作为文件 tempo 元数据。
     pub duration: f64,
+    /// 最后一个事件的拍时间（四分音符为一拍），供工程 tempo 调度使用。
+    pub duration_beats: f64,
     /// 给钢琴卷帘使用的音符（拍）。
     pub notes: Vec<MidiNote>,
     /// 文件开头的速度，用于拍与秒互转。
@@ -58,6 +63,7 @@ impl Default for ParsedMidi {
         Self {
             events: Vec::new(),
             duration: 0.0,
+            duration_beats: 0.0,
             notes: Vec::new(),
             bpm: DEFAULT_BPM,
             ppq: DEFAULT_PPQ,
@@ -69,9 +75,11 @@ impl ParsedMidi {
     pub fn from_notes(notes: Vec<MidiNote>, bpm: f64, ppq: u16) -> Self {
         let events = events_from_notes(&notes, bpm);
         let duration = notes_duration(&notes, bpm);
+        let duration_beats = notes_duration_beats(&notes);
         Self {
             events,
             duration,
+            duration_beats,
             notes,
             bpm,
             ppq,
@@ -176,17 +184,21 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<ParsedMidi, String> {
                         if velocity == 0 {
                             close_note(&mut active, &mut notes, key, tick, &beat_at, ppq);
                             let time = time_at(tick);
+                            let beat = beat_at(tick);
                             duration = duration.max(time);
                             events.push(TimedEvent {
                                 time,
+                                beat,
                                 event: NoteEvent::NoteOff { key },
                             });
                         } else {
                             active.entry(key).or_default().push_back((tick, velocity));
                             let time = time_at(tick);
+                            let beat = beat_at(tick);
                             duration = duration.max(time);
                             events.push(TimedEvent {
                                 time,
+                                beat,
                                 event: NoteEvent::NoteOn { key, velocity },
                             });
                         }
@@ -195,9 +207,11 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<ParsedMidi, String> {
                         let key = key.as_int();
                         close_note(&mut active, &mut notes, key, tick, &beat_at, ppq);
                         let time = time_at(tick);
+                        let beat = beat_at(tick);
                         duration = duration.max(time);
                         events.push(TimedEvent {
                             time,
+                            beat,
                             event: NoteEvent::NoteOff { key },
                         });
                     }
@@ -205,9 +219,11 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<ParsedMidi, String> {
                         if controller.as_int() != 7 =>
                     {
                         let time = time_at(tick);
+                        let beat = beat_at(tick);
                         duration = duration.max(time);
                         events.push(TimedEvent {
                             time,
+                            beat,
                             event: NoteEvent::ControlChange {
                                 controller: controller.as_int(),
                                 value: value.as_int(),
@@ -240,10 +256,16 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<ParsedMidi, String> {
             .total_cmp(&b.start)
             .then_with(|| a.key.cmp(&b.key))
     });
+    let duration_beats = events
+        .iter()
+        .map(|event| event.beat)
+        .chain(notes.iter().map(MidiNote::end))
+        .fold(0.0, f64::max);
 
     Ok(ParsedMidi {
         events,
         duration,
+        duration_beats,
         notes,
         bpm,
         ppq,
@@ -292,17 +314,19 @@ pub fn events_from_notes(notes: &[MidiNote], bpm: f64) -> Vec<TimedEvent> {
     let seconds_per_beat = 60.0 / bpm;
     let mut events = Vec::with_capacity(notes.len() * 2);
     for note in notes {
-        let start = note.start.max(0.0) * seconds_per_beat;
-        let end = note.end().max(note.start) * seconds_per_beat;
+        let start_beat = note.start.max(0.0);
+        let end_beat = note.end().max(start_beat);
         events.push(TimedEvent {
-            time: start,
+            time: start_beat * seconds_per_beat,
+            beat: start_beat,
             event: NoteEvent::NoteOn {
                 key: note.key.min(127),
                 velocity: note.velocity.clamp(1, 127),
             },
         });
         events.push(TimedEvent {
-            time: end,
+            time: end_beat * seconds_per_beat,
+            beat: end_beat,
             event: NoteEvent::NoteOff {
                 key: note.key.min(127),
             },
@@ -322,12 +346,31 @@ pub fn notes_duration(notes: &[MidiNote], bpm: f64) -> f64 {
     } else {
         DEFAULT_BPM
     };
+    notes_duration_beats(notes) * 60.0 / bpm
+}
+
+pub fn notes_duration_beats(notes: &[MidiNote]) -> f64 {
     notes
         .iter()
         .map(|note| note.end().max(0.0))
         .fold(0.0, f64::max)
-        * 60.0
-        / bpm
+}
+
+/// MIDI tempo 元事件使用微秒/四分音符；写入与比较都必须先量化到该单位。
+pub fn tempo_usec(bpm: f64) -> u32 {
+    let bpm = if bpm.is_finite() && bpm > 0.0 {
+        bpm
+    } else {
+        DEFAULT_BPM
+    };
+    (60_000_000.0 / bpm)
+        .round()
+        .clamp(1.0, 0x00FF_FFFF as f64) as u32
+}
+
+/// 从量化后的 tempo 元事件还原 BPM（只用于报告文件实际速度）。
+pub fn bpm_from_tempo_usec(usec: u32) -> f64 {
+    60_000_000.0 / f64::from(usec.max(1))
 }
 
 /// 把音符写回标准 MIDI 文件。先写临时文件再原子替换，外部编辑器不会读到半截文件。
@@ -345,11 +388,10 @@ pub fn write_notes(
     let ppq = ppq.clamp(1, 0x7FFF);
 
     let mut items: Vec<(u64, u8, TrackEventKind<'static>)> = Vec::new();
-    let tempo_usec = (60_000_000.0 / bpm).round().clamp(1.0, 0x00FF_FFFF as f64) as u32;
     items.push((
         0,
         0,
-        TrackEventKind::Meta(MetaMessage::Tempo(u24::from(tempo_usec))),
+        TrackEventKind::Meta(MetaMessage::Tempo(u24::from(tempo_usec(bpm)))),
     ));
 
     for note in notes {
@@ -460,12 +502,32 @@ mod tests {
         assert!((parsed.events[1].time - 0.75).abs() < 1e-9);
         assert!((parsed.events[2].time - 0.75).abs() < 1e-9);
         assert!((parsed.events[3].time - 1.0).abs() < 1e-9);
+        assert!((parsed.events[0].beat - 1.0).abs() < 1e-9);
+        assert!((parsed.events[1].beat - 2.0).abs() < 1e-9);
+        assert!((parsed.events[3].beat - 3.0).abs() < 1e-9);
         assert!((parsed.duration - 1.0).abs() < 1e-9);
+        assert!((parsed.duration_beats - 3.0).abs() < 1e-9);
         assert_eq!(parsed.bpm, 120.0);
         assert_eq!(parsed.ppq, 96);
         assert_eq!(parsed.notes.len(), 2);
         assert!((parsed.notes[0].start - 1.0).abs() < 1e-9);
         assert!((parsed.notes[0].length - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn events_from_notes_carry_beat_times() {
+        let notes = vec![MidiNote {
+            key: 60,
+            velocity: 100,
+            start: 1.5,
+            length: 0.5,
+        }];
+        let events = events_from_notes(&notes, 60.0);
+        assert_eq!(events[0].beat, 1.5);
+        assert_eq!(events[1].beat, 2.0);
+        assert!((events[0].time - 1.5).abs() < 1e-9);
+        assert!((events[1].time - 2.0).abs() < 1e-9);
+        assert!((notes_duration_beats(&notes) - 2.0).abs() < 1e-9);
     }
 
     #[test]

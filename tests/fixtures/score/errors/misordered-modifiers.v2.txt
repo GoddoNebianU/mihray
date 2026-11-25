@@ -1,0 +1,4 @@
+%score bpm=120
+%part p program=violin channel=1
+%notes p
+C4:4!staccato@mf |

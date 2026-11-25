@@ -18,10 +18,15 @@ pub enum Command {
     NotesClear,
     SceneAdd,
     SceneSet,
+    SceneDelete,
     TrackAdd,
     TrackSet,
+    TrackDelete,
     ProjectSet,
     Export,
+    ScoreCheck,
+    ScoreApply,
+    ScoreRender,
 }
 
 impl Command {
@@ -36,10 +41,15 @@ impl Command {
             Self::NotesClear => "notes.clear",
             Self::SceneAdd => "scene.add",
             Self::SceneSet => "scene.set",
+            Self::SceneDelete => "scene.delete",
             Self::TrackAdd => "track.add",
             Self::TrackSet => "track.set",
+            Self::TrackDelete => "track.delete",
             Self::ProjectSet => "project.set",
             Self::Export => "export",
+            Self::ScoreCheck => "score.check",
+            Self::ScoreApply => "score.apply",
+            Self::ScoreRender => "score.render",
         }
     }
 
@@ -48,15 +58,20 @@ impl Command {
             Self::Info | Self::Schema => &[],
             Self::NotesGet | Self::NotesClear => &["track", "scene"],
             Self::NotesSet | Self::NotesAdd => {
-                &["track", "scene", "notes", "notes-file", "bpm", "ppq"]
+                &["track", "scene", "notes", "notes-file", "ppq"]
             }
             Self::NotesTranspose => &["track", "scene", "semitones"],
             Self::SceneAdd => &["track", "name", "file", "start"],
             Self::SceneSet => &["track", "scene", "name", "file", "start"],
-            Self::TrackAdd => &["name", "program", "volume", "muted"],
-            Self::TrackSet => &["track", "name", "program", "volume", "muted"],
-            Self::ProjectSet => &["loop", "soundfont"],
+            Self::SceneDelete => &["track", "scene"],
+            Self::TrackAdd => &["name", "program", "volume", "muted", "solo"],
+            Self::TrackSet => &["track", "name", "program", "volume", "muted", "solo"],
+            Self::TrackDelete => &["track"],
+            Self::ProjectSet => &["loop", "soundfont", "bpm", "key"],
             Self::Export => &["output", "format", "start", "end", "sample-rate"],
+            Self::ScoreCheck => &["input", "lenient"],
+            Self::ScoreApply => &["input", "track", "scene", "part", "lenient"],
+            Self::ScoreRender => &["input", "output", "lenient", "velocity"],
         }
     }
 }
@@ -134,6 +149,8 @@ pub fn parse(argv: &[String]) -> Result<Parsed, CliError> {
             if let Some(split) = body.find('=') {
                 let (name, value) = body.split_at(split);
                 options.insert(name.to_owned(), value[1..].to_owned());
+            } else if is_flag(body) {
+                options.insert(body.to_owned(), "true".to_owned());
             } else {
                 match argv.get(index + 1) {
                     Some(value) => {
@@ -178,6 +195,10 @@ pub fn parse(argv: &[String]) -> Result<Parsed, CliError> {
     }))
 }
 
+fn is_flag(name: &str) -> bool {
+    matches!(name, "lenient")
+}
+
 fn set_once(slot: &mut Option<CliError>, error: CliError) {
     if slot.is_none() {
         *slot = Some(error);
@@ -207,16 +228,23 @@ fn resolve_command(words: &[String]) -> Result<Command, CliError> {
         "scene" => resolve_two(words, "scene", &[
             ("add", Command::SceneAdd),
             ("set", Command::SceneSet),
+            ("delete", Command::SceneDelete),
         ])?,
         "track" => resolve_two(words, "track", &[
             ("add", Command::TrackAdd),
             ("set", Command::TrackSet),
+            ("delete", Command::TrackDelete),
         ])?,
         "project" => resolve_two(words, "project", &[("set", Command::ProjectSet)])?,
         "export" => {
             expect_len(words, 1)?;
             Command::Export
         }
+        "score" => resolve_two(words, "score", &[
+            ("check", Command::ScoreCheck),
+            ("apply", Command::ScoreApply),
+            ("render", Command::ScoreRender),
+        ])?,
         other => return Err(CliError::usage(format!("unknown command {other:?}"))),
     };
     Ok(command)

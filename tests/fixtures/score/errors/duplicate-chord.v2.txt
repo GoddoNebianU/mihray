@@ -1,0 +1,4 @@
+%score bpm=120
+%part p program=violin channel=1
+%notes p
+[C#4,Db4]:1 C4:3 |

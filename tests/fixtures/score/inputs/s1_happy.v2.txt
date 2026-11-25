@@ -1,0 +1,18 @@
+%score bpm=120 ts=4/4 ppq=480 key=A humanize=0,0 seed=1 pickup=0
+%tempo at=8 bpm=140
+%marker at=0 "S1 intro"
+%part piano program=acoustic_grand_piano channel=1 volume=0.8 pan=-0.2 reverb=0.2 vel=mf
+%part bass program=electric_bass_finger channel=2 vel=p
+%part kit channel=10 vel=mp
+%notes piano
+A4:1 C5:1 E5:1 [A4,C5,E5]:1 |
+F4:2 [F4,A4,C5]:2 |
+C4:1 E4:1 G4:1 [C4,E4,G4]:1 |
+G4:1 B4:1 D5:1 [G4,B4,D5]:1 |
+%notes bass
+A2:2 E3:2 | F2:2 C3:2 | C2:2 G2:2 | G2:2 D3:2 |
+%notes kit
+kick:1 closed_hat:1 snare:1 closed_hat:1 |
+kick:1 closed_hat:1 snare:1 closed_hat:1 |
+kick:1 closed_hat:1 snare:1 closed_hat:1 |
+kick:1 closed_hat:1 snare:1 closed_hat:1 |

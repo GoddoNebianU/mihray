@@ -1,0 +1,962 @@
+%score bpm=68 ts=4/4 ppq=480 key=G humanize=0.012,2 seed=31
+
+# 《Lydian Dawn》 — C 利底亚调式 (C D E F# G A B)，钢琴主奏 + 管弦乐配器
+# 调号 G（一个升号 F#），主音 C。特征音 #4 = F#：它要么上邻 G、要么下邻 E，
+# 全曲的旋律与和声都围着这个「明亮又悬置」的音展开。
+#
+# 结构：Intro(1-8) / A(9-24) / B(25-40) / A'(41-56) / Coda(57-64)，共 64 小节
+# 乐器：双钢琴（RH 旋律 + LH 分解和弦）、弦乐群、大提琴、长笛、双簧管、
+#       圆号、竖琴、人声铺底、钟琴、定音鼓
+
+%tempo at=0 bpm=68
+%tempo at=32 bpm=74
+%tempo at=96 bpm=78
+%tempo at=160 bpm=84
+%tempo at=224 bpm=72
+
+%marker at=0 "Intro"
+%marker at=32 "A"
+%marker at=96 "B"
+%marker at=160 "A' (climax)"
+%marker at=224 "Coda"
+
+%part piano program=acoustic_grand_piano volume=0.92 pan=-0.05 reverb=0.22 vel=mf
+%part piano_lh program=acoustic_grand_piano volume=0.60 pan=-0.12 reverb=0.25 vel=mp
+%part strings program=string_ensemble_1 volume=0.42 pan=0.18 reverb=0.50 vel=p
+%part cello program=cello volume=0.60 pan=-0.30 reverb=0.30 vel=mp
+%part flute program=flute volume=0.55 pan=-0.22 reverb=0.40 vel=mp
+%part oboe program=oboe volume=0.55 pan=0.28 reverb=0.35 vel=mp
+%part horn program=french_horn volume=0.50 pan=0.12 reverb=0.45 vel=mp
+%part harp program=orchestral_harp volume=0.42 pan=0.36 reverb=0.50 vel=p
+%part choir program=choir_aahs volume=0.32 pan=0.00 reverb=0.60 vel=p
+%part glock program=glockenspiel volume=0.34 pan=-0.38 reverb=0.45 vel=mp
+%part timp program=timpani volume=0.55 pan=0.00 reverb=0.35 vel=mf
+
+# ---------- dynamic shape ----------
+%cc piano cc=expression at=0 value=78
+%cc piano cc=expression at=32 value=92
+%cc piano cc=expression at=96 value=100
+%cc piano cc=expression at=160 value=118
+%cc piano cc=expression at=224 value=86
+%cc strings cc=expression at=0 value=54
+%cc strings cc=expression at=32 value=74
+%cc strings cc=expression at=96 value=92
+%cc strings cc=expression at=160 value=112
+%cc strings cc=expression at=224 value=70
+%cc horn cc=expression at=160 value=110
+%cc horn cc=expression at=224 value=72
+%cc choir cc=expression at=160 value=96
+%cc choir cc=expression at=224 value=64
+
+# =====================================================================
+# 伴奏音型定义（每个 def 恰好一小节 = 4 拍）
+# =====================================================================
+
+# piano left hand —— 八分音符琶音
+%def lhC
+C2:0.5 G2:0.5 E3:0.5 B3:0.5 E3:0.5 G2:0.5 C3:0.5 E3:0.5 |
+%enddef
+%def lhD
+D2:0.5 A2:0.5 F#3:0.5 C4:0.5 A3:0.5 F#3:0.5 D3:0.5 A2:0.5 |
+%enddef
+%def lhAm
+A2:0.5 E3:0.5 C4:0.5 G4:0.5 E4:0.5 C4:0.5 A3:0.5 E3:0.5 |
+%enddef
+%def lhG
+G2:0.5 D3:0.5 B3:0.5 D4:0.5 B3:0.5 G3:0.5 D3:0.5 B2:0.5 |
+%enddef
+%def lhBm
+B2:0.5 F#3:0.5 D4:0.5 A4:0.5 F#4:0.5 D4:0.5 B3:0.5 F#3:0.5 |
+%enddef
+
+# piano left hand —— intro / coda 的持续和弦
+%def lhwC
+[C2,G2,E3,B3]:4 |
+%enddef
+%def lhwD
+[D2,A2,F#3,C4]:4 |
+%enddef
+%def lhwAm
+[A2,E3,C4,G4]:4 |
+%enddef
+%def lhwG
+[G2,D3,B3,D4]:4 |
+%enddef
+
+# 弦乐群 —— 全音符铺底
+%def strC
+[C3,E3,G3,B3]:4 |
+%enddef
+%def strD
+[D3,F#3,A3,C4]:4 |
+%enddef
+%def strAm
+[A2,C3,E3,G3]:4 |
+%enddef
+%def strG
+[G3,B3,D4]:4 |
+%enddef
+%def strBm
+[B2,D3,F#3,A3]:4 |
+%enddef
+
+# 大提琴 —— 二分音符根音/五度
+%def vcC
+C3:2 G3:2 |
+%enddef
+%def vcD
+D3:2 A3:2 |
+%enddef
+%def vcAm
+A2:2 E3:2 |
+%enddef
+%def vcG
+G2:2 D3:2 |
+%enddef
+%def vcBm
+B2:2 F#3:2 |
+%enddef
+# 大提琴 —— 全音符（coda）
+%def vcC4
+C3:4 |
+%enddef
+%def vcD4
+D3:4 |
+%enddef
+%def vcAm4
+A2:4 |
+%enddef
+%def vcG4
+G2:4 |
+%enddef
+
+# 竖琴 —— 四分音符分解和弦
+%def harpC
+C3:1 G3:1 E4:1 B4:1 |
+%enddef
+%def harpD
+D3:1 A3:1 F#4:1 C5:1 |
+%enddef
+%def harpAm
+A2:1 E3:1 C4:1 G4:1 |
+%enddef
+%def harpG
+G2:1 D3:1 B3:1 D4:1 |
+%enddef
+%def harpBm
+B2:1 F#3:1 D4:1 A4:1 |
+%enddef
+
+# 圆号 / 人声 —— 全音符三和弦
+%def hornC
+[C4,E4,G4]:4 |
+%enddef
+%def hornD
+[D4,F#4,A4]:4 |
+%enddef
+%def hornAm
+[A3,C4,E4]:4 |
+%enddef
+%def hornG
+[G3,B3,D4]:4 |
+%enddef
+%def hornBm
+[B3,D4,F#4]:4 |
+%enddef
+
+%def choC
+[C3,E3,G3]:4 |
+%enddef
+%def choD
+[D3,F#3,A3]:4 |
+%enddef
+%def choAm
+[A2,C3,E3]:4 |
+%enddef
+%def choG
+[G2,B2,D3]:4 |
+%enddef
+%def choBm
+[B2,D3,F#3]:4 |
+%enddef
+
+# =====================================================================
+# 钢琴右手 —— 全曲主旋律
+# =====================================================================
+%notes piano
+
+# --- Intro (1-8)：独奏，先亮出 #4 ---
+E5:2 F#5:1 E5:1 |
+D5:2 A4:2 |
+G4:1.5 A4:0.5 B4:2 |
+A4:2 F#4:2 |
+C5:2 B4:1 A4:1 |
+F#4:2 A4:2 |
+G4:1 B4:1 D5:1 F#5:1 |
+E5:4 |
+
+# --- A (9-16)：主题第一次陈述 ---
+G4:1 E4:0.5 F#4:0.5 G4:1 A4:1 |
+B4:2 A4:1 F#4:1 |
+G4:1 E4:1 D4:1 E4:1 |
+F#4:2 E4:1 D4:1 |
+C5:1 B4:0.5 A4:0.5 G4:1 A4:1 |
+B4:1.5 A4:0.5 F#4:2 |
+G4:1 A4:1 B4:1 D5:1 |
+C5:2.5 B4:0.5 A4:1 |
+
+# --- A (17-24)：主题上移，弦乐进入 ---
+D5:1 B4:0.5 C5:0.5 D5:1 E5:1 |
+F#5:2 E5:1 D5:1 |
+E5:1 C5:1 A4:1 C5:1 |
+D5:2 C5:1 A4:1 |
+B4:1 D5:1 F#5:1 A5:1 |
+G5:1.5 F#5:0.5 E5:2 |
+D5:1 E5:1 F#5:1 G5:1 |
+A5:2 F#5:1 E5:1 |
+
+# --- B (25-32)：抒情中段 ---
+E5:2 G5:1 F#5:1 |
+D5:2 B4:2 |
+E5:1 F#5:1 G5:1 A5:1 |
+B5:3 A5:1 |
+G5:2 E5:1 D5:1 |
+F#5:1.5 E5:0.5 D5:2 |
+C5:1 D5:1 E5:1 G5:1 |
+F#5:2 D5:2 |
+
+# --- B (33-40)：逐步推向高潮 ---
+A5:1 C6:1 B5:1 A5:1 |
+G5:2 E5:1 D5:1 |
+E5:1 F#5:1 G5:1 B5:1 |
+A5:2 F#5:1 D5:1 |
+C6:2 B5:1 A5:1 |
+B5:1.5 A5:0.5 G5:2 |
+F#5:1 G5:1 A5:1 B5:1 |
+D6:2 B5:1 A5:1 |
+
+# --- A' (41-56)：全奏高潮 ---
+G5:1 E5:0.5 F#5:0.5 G5:1 A5:1 |
+B5:2 A5:1 F#5:1 |
+G5:1 E5:1 D5:1 E5:1 |
+F#5:2 E5:1 D5:1 |
+C6:1 B5:0.5 A5:0.5 G5:1 A5:1 |
+B5:1.5 A5:0.5 F#5:2 |
+G5:1 A5:1 B5:1 D6:1 |
+C6:2.5 B5:0.5 A5:1 |
+D6:1 C6:0.5 B5:0.5 A5:1 G5:1 |
+A5:2 F#5:1 D5:1 |
+E5:1 G5:1 B5:1 D6:1 |
+C6:2 A5:1 F#5:1 |
+G5:1 A5:1 B5:1 C6:1 |
+D6:2 B5:1 G5:1 |
+A5:1 B5:1 C6:1 D6:1 |
+E6:2 C6:1 A5:1 |
+
+# --- Coda (57-64)：回到钢琴独白，落在 C 上 ---
+E5:2 D5:1 C5:1 |
+D5:2 A4:2 |
+C5:1 B4:1 A4:2 |
+G4:2 B4:2 |
+C5:2 E5:1 G5:1 |
+F#5:2 E5:1 D5:1 |
+E5:1 D5:1 C5:2 |
+C5:4 |
+
+# =====================================================================
+# 钢琴左手
+# =====================================================================
+%notes piano_lh
+# Intro：持续和弦
+$lhwC |
+$lhwD |
+$lhwC |
+$lhwD |
+$lhwAm |
+$lhwD |
+$lhwG |
+$lhwC |
+# A 1
+$lhC |
+$lhD |
+$lhC |
+$lhD |
+$lhAm |
+$lhD |
+$lhG |
+$lhC |
+# A 2
+$lhC |
+$lhD |
+$lhC |
+$lhD |
+$lhAm |
+$lhD |
+$lhG |
+$lhC |
+# B 1
+$lhAm |
+$lhBm |
+$lhC |
+$lhD |
+$lhAm |
+$lhBm |
+$lhG |
+$lhD |
+# B 2
+$lhAm |
+$lhBm |
+$lhC |
+$lhD |
+$lhAm |
+$lhBm |
+$lhG |
+$lhD |
+# A' 1
+$lhC |
+$lhD |
+$lhC |
+$lhD |
+$lhAm |
+$lhBm |
+$lhG |
+$lhC |
+# A' 2
+$lhC |
+$lhD |
+$lhC |
+$lhD |
+$lhAm |
+$lhBm |
+$lhG |
+$lhC |
+# Coda：持续和弦
+$lhwC |
+$lhwD |
+$lhwAm |
+$lhwG |
+$lhwC |
+$lhwD |
+$lhwG |
+$lhwC |
+
+# =====================================================================
+# 弦乐群
+# =====================================================================
+%notes strings
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+$strAm |
+$strD |
+$strG |
+$strC |
+$strC |
+$strD |
+$strC |
+$strD |
+$strAm |
+$strD |
+$strG |
+$strC |
+$strC |
+$strD |
+$strC |
+$strD |
+$strAm |
+$strD |
+$strG |
+$strC |
+$strAm |
+$strBm |
+$strC |
+$strD |
+$strAm |
+$strBm |
+$strG |
+$strD |
+$strAm |
+$strBm |
+$strC |
+$strD |
+$strAm |
+$strBm |
+$strG |
+$strD |
+$strC |
+$strD |
+$strC |
+$strD |
+$strAm |
+$strBm |
+$strG |
+$strC |
+$strC |
+$strD |
+$strC |
+$strD |
+$strAm |
+$strBm |
+$strG |
+$strC |
+$strC |
+$strD |
+$strAm |
+$strG |
+$strC |
+$strD |
+$strG |
+$strC |
+
+# =====================================================================
+# 大提琴
+# =====================================================================
+%notes cello
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+$vcC |
+$vcD |
+$vcC |
+$vcD |
+$vcAm |
+$vcD |
+$vcG |
+$vcC |
+$vcC |
+$vcD |
+$vcC |
+$vcD |
+$vcAm |
+$vcD |
+$vcG |
+$vcC |
+$vcAm |
+$vcBm |
+$vcC |
+$vcD |
+$vcAm |
+$vcBm |
+$vcG |
+$vcD |
+$vcAm |
+$vcBm |
+$vcC |
+$vcD |
+$vcAm |
+$vcBm |
+$vcG |
+$vcD |
+$vcC |
+$vcD |
+$vcC |
+$vcD |
+$vcAm |
+$vcBm |
+$vcG |
+$vcC |
+$vcC |
+$vcD |
+$vcC |
+$vcD |
+$vcAm |
+$vcBm |
+$vcG |
+$vcC |
+$vcC4 |
+$vcD4 |
+$vcAm4 |
+$vcG4 |
+$vcC4 |
+$vcD4 |
+$vcG4 |
+$vcC4 |
+
+# =====================================================================
+# 竖琴
+# =====================================================================
+%notes harp
+r:4 |
+r:4 |
+$harpC |
+r:4 |
+r:4 |
+r:4 |
+$harpG |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+$harpAm |
+$harpBm |
+$harpC |
+$harpD |
+$harpAm |
+$harpBm |
+$harpG |
+$harpD |
+$harpAm |
+$harpBm |
+$harpC |
+$harpD |
+$harpAm |
+$harpBm |
+$harpG |
+$harpD |
+$harpC |
+$harpD |
+$harpC |
+$harpD |
+$harpAm |
+$harpBm |
+$harpG |
+$harpC |
+$harpC |
+$harpD |
+$harpC |
+$harpD |
+$harpAm |
+$harpBm |
+$harpG |
+$harpC |
+$harpC |
+$harpD |
+$harpAm |
+$harpG |
+$harpC |
+$harpD |
+$harpG |
+$harpC |
+
+# =====================================================================
+# 长笛 —— B 段后半天使般的助奏
+# =====================================================================
+%notes flute
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+A5:1 B5:1 C6:1 B5:1 |
+F#5:2 B5:2 |
+E5:2 G5:2 |
+F#5:2 D5:2 |
+C6:2 B5:1 A5:1 |
+B5:2 F#5:2 |
+G5:2 B5:2 |
+A5:2 F#5:2 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+
+# =====================================================================
+# 双簧管 —— B 段对位旋律
+# =====================================================================
+%notes oboe
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+A4:2 C5:2 |
+B4:2 D5:2 |
+E5:2 G5:2 |
+F#5:2 E5:2 |
+E5:2 C5:2 |
+D5:2 F#4:2 |
+G4:2 B4:2 |
+A4:2 F#4:2 |
+E4:2 A4:2 |
+B4:2 G4:2 |
+C5:2 E5:2 |
+F#5:2 D5:2 |
+E5:2 A4:2 |
+B4:2 D5:2 |
+G4:2 A4:2 |
+F#4:2 D4:2 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+
+# =====================================================================
+# 圆号 —— 高潮与尾声的和声柱
+# =====================================================================
+%notes horn
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+$hornC |
+$hornD |
+$hornC |
+$hornD |
+$hornAm |
+$hornBm |
+$hornG |
+$hornC |
+$hornC |
+$hornD |
+$hornC |
+$hornD |
+$hornAm |
+$hornBm |
+$hornG |
+$hornC |
+$hornC |
+$hornD |
+$hornAm |
+$hornG |
+$hornC |
+$hornD |
+$hornG |
+$hornC |
+
+# =====================================================================
+# 人声铺底
+# =====================================================================
+%notes choir
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+$choC |
+$choD |
+$choC |
+$choD |
+$choAm |
+$choBm |
+$choG |
+$choC |
+$choC |
+$choD |
+$choC |
+$choD |
+$choAm |
+$choBm |
+$choG |
+$choC |
+$choC |
+$choD |
+$choAm |
+$choG |
+$choC |
+$choD |
+$choG |
+$choC |
+
+# =====================================================================
+# 钟琴 —— 高音闪光点
+# =====================================================================
+%notes glock
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+C6:2 r:2 |
+r:4 |
+r:4 |
+r:4 |
+A5:2 r:2 |
+r:4 |
+r:4 |
+C6:2 r:2 |
+D6:2 r:2 |
+r:4 |
+r:4 |
+r:4 |
+E6:2 r:2 |
+r:4 |
+r:4 |
+C6:2 r:2 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+F#6:2 r:2 |
+E6:2 r:2 |
+r:4 |
+C6:4 |
+
+# =====================================================================
+# 定音鼓 —— 高潮的根音重击
+# =====================================================================
+%notes timp
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+C3:2 r:2 |
+D3:2 r:2 |
+C3:2 r:2 |
+D3:2 r:2 |
+A2:2 r:2 |
+B2:2 r:2 |
+G2:2 r:2 |
+C3:2 r:2 |
+C3:2 r:2 |
+D3:2 r:2 |
+C3:2 r:2 |
+D3:2 r:2 |
+A2:2 r:2 |
+B2:2 r:2 |
+G2:2 r:2 |
+C3:2 r:2 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+C3:4 |

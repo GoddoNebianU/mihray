@@ -177,7 +177,8 @@ pub(super) fn render_to_wav(plan: &Plan, output: &Path) -> Result<u64, String> {
     let mut writer = BufWriter::new(file);
     write_wav_header(&mut writer, plan.sample_rate, data_len)?;
 
-    for (channel, track) in plan.tracks.iter().take(16).enumerate() {
+    for track in plan.tracks.iter().take(16) {
+        let channel = usize::from(track.channel.min(15));
         synth.program(channel, track.program.min(127));
         let volume = (track.volume.clamp(0.0, 1.0) * 127.0).round() as u8;
         synth.cc(channel, 7, volume);
@@ -197,12 +198,8 @@ pub(super) fn render_to_wav(plan: &Plan, output: &Path) -> Result<u64, String> {
         let limit = block_end.min(plan.end);
         while next_event < plan.events.len() && plan.events[next_event].time < limit {
             let scheduled = &plan.events[next_event];
-            let muted = plan
-                .tracks
-                .get(scheduled.track)
-                .is_some_and(|track| track.muted);
-            if scheduled.track < 16 && !muted {
-                synth.dispatch(scheduled.track, &scheduled.event);
+            if let Some(track) = plan.tracks.get(scheduled.track) {
+                synth.dispatch(usize::from(track.channel.min(15)), &scheduled.event);
             }
             next_event += 1;
         }

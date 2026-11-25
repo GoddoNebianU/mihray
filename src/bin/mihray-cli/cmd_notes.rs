@@ -30,7 +30,8 @@ pub fn get(invocation: &Invocation) -> Result<Value, CliError> {
         track,
         scene_index,
         scene,
-        bpm: parsed.bpm,
+        bpm: project.bpm,
+        file_bpm: parsed.bpm,
         ppq: parsed.ppq,
         notes: &parsed.notes,
         clamped: None,
@@ -92,17 +93,21 @@ fn mutate(invocation: &Invocation, mutation: Mutation) -> Result<Value, CliError
     notes_io::sort(&mut previous_notes);
     let previous_bpm = previous.bpm;
     let previous_ppq = previous.ppq;
+    let project_bpm = project.bpm;
 
-    let (mut new_notes, bpm, ppq, clamped) =
-        compute(mutation, &invocation.opts, &previous_notes, previous_bpm, previous_ppq)?;
+    let (mut new_notes, ppq, clamped) =
+        compute(mutation, &invocation.opts, &previous_notes, previous_ppq)?;
     notes_io::sort(&mut new_notes);
 
+    let target_tempo = midi::tempo_usec(project_bpm);
     let changed = !existed
         || previous_notes != new_notes
-        || bpm != previous_bpm
-        || ppq != previous_ppq;
+        || ppq != previous_ppq
+        || midi::tempo_usec(previous_bpm) != target_tempo;
 
-    midi::write_notes(&path, &new_notes, bpm, ppq).map_err(CliError::io)?;
+    if changed {
+        midi::write_notes(&path, &new_notes, project_bpm, ppq).map_err(CliError::io)?;
+    }
 
     Ok(notes_payload(NotesView {
         command: mutation.command(),
@@ -110,7 +115,8 @@ fn mutate(invocation: &Invocation, mutation: Mutation) -> Result<Value, CliError
         track,
         scene_index,
         scene,
-        bpm,
+        bpm: project_bpm,
+        file_bpm: midi::bpm_from_tempo_usec(target_tempo),
         ppq,
         notes: &new_notes,
         clamped,
@@ -122,22 +128,19 @@ fn compute(
     mutation: Mutation,
     opts: &Opts,
     previous: &[MidiNote],
-    previous_bpm: f64,
     previous_ppq: u16,
-) -> Result<(Vec<MidiNote>, f64, u16, Option<usize>), CliError> {
+) -> Result<(Vec<MidiNote>, u16, Option<usize>), CliError> {
     match mutation {
         Mutation::Set => {
             let notes = notes_io::require(opts)?;
-            let bpm = override_bpm(opts, previous_bpm)?;
             let ppq = override_ppq(opts, previous_ppq)?;
-            Ok((notes, bpm, ppq, None))
+            Ok((notes, ppq, None))
         }
         Mutation::Add => {
             let mut notes = previous.to_vec();
             notes.extend(notes_io::require(opts)?);
-            let bpm = override_bpm(opts, previous_bpm)?;
             let ppq = override_ppq(opts, previous_ppq)?;
-            Ok((notes, bpm, ppq, None))
+            Ok((notes, ppq, None))
         }
         Mutation::Transpose => {
             let semitones = args::opt_i32(opts, "semitones")?
@@ -151,17 +154,9 @@ fn compute(
                 }
                 note.key = shifted.clamp(0, 127) as u8;
             }
-            Ok((notes, previous_bpm, previous_ppq, Some(clamped)))
+            Ok((notes, previous_ppq, Some(clamped)))
         }
-        Mutation::Clear => Ok((Vec::new(), previous_bpm, previous_ppq, None)),
-    }
-}
-
-fn override_bpm(opts: &Opts, fallback: f64) -> Result<f64, CliError> {
-    match args::opt_f64(opts, "bpm")? {
-        None => Ok(fallback),
-        Some(value) if value > 0.0 => Ok(value),
-        Some(_) => Err(CliError::validation("--bpm must be > 0").with_field("bpm")),
+        Mutation::Clear => Ok((Vec::new(), previous_ppq, None)),
     }
 }
 
@@ -188,6 +183,7 @@ struct NotesView<'a> {
     scene_index: usize,
     scene: &'a Scene,
     bpm: f64,
+    file_bpm: f64,
     ppq: u16,
     notes: &'a [MidiNote],
     clamped: Option<usize>,
@@ -201,6 +197,7 @@ fn notes_payload(view: NotesView<'_>) -> Value {
         "track": { "index": view.track_index, "name": view.track.name },
         "scene": { "index": view.scene_index, "name": view.scene.name, "file": view.scene.file },
         "bpm": view.bpm,
+        "file_bpm": view.file_bpm,
         "ppq": view.ppq,
         "notes": notes_io::to_json(view.notes),
         "note_count": view.notes.len(),

@@ -5,6 +5,7 @@ mod cmd_notes;
 mod cmd_project;
 mod cmd_scene;
 mod cmd_schema;
+mod cmd_score;
 mod cmd_track;
 mod error;
 mod help;
@@ -52,10 +53,15 @@ fn dispatch(invocation: &Invocation) -> Result<Value, CliError> {
         Command::NotesClear => cmd_notes::clear(invocation),
         Command::SceneAdd => cmd_scene::add(invocation),
         Command::SceneSet => cmd_scene::set(invocation),
+        Command::SceneDelete => cmd_scene::delete(invocation),
         Command::TrackAdd => cmd_track::add(invocation),
         Command::TrackSet => cmd_track::set(invocation),
+        Command::TrackDelete => cmd_track::delete(invocation),
         Command::ProjectSet => cmd_project::set(invocation),
         Command::Export => cmd_export::run(invocation),
+        Command::ScoreCheck => cmd_score::check(invocation),
+        Command::ScoreApply => cmd_score::apply(invocation),
+        Command::ScoreRender => cmd_score::render(invocation),
     }
 }
 

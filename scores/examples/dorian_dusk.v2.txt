@@ -1,0 +1,690 @@
+%score bpm=80 ts=4/4 ppq=480 key=Dm humanize=0.008,2 seed=11
+
+# 《Dorian Dusk》 — D 多利亚调式 (D E F G A B C)，管弦乐小品
+# 调号 Dm（一个降号 Bb），但本曲的主音是 D，特征音是 #6 = B 自然音。
+# 结构：Intro(1-4) / A(5-12) / B(13-20) / A' 高潮(21-28) / Coda(29-40)，共 40 小节
+# 和声：Dm – G – C – Am – F – Em，以及 A 大三（属和弦，C# 是导音）引向主和弦。
+# 乐器：长笛、双簧管、单簧管、小提琴、中提琴、大提琴、低音提琴、竖琴、圆号、定音鼓、钟琴
+
+%tempo at=0 bpm=80
+%tempo at=80 bpm=88
+%tempo at=128 bpm=80
+%tempo at=144 bpm=66
+
+%marker at=0 "Intro"
+%marker at=16 "A 主题"
+%marker at=48 "B 对答"
+%marker at=80 "A' 高潮"
+%marker at=128 "Coda"
+
+%part flute program=flute volume=0.60 pan=-0.25 reverb=0.35 vel=mp
+%part oboe program=oboe volume=0.55 pan=0.25 reverb=0.35 vel=mp
+%part clarinet program=clarinet volume=0.48 pan=0.10 reverb=0.35 vel=mp
+%part violin program=violin volume=0.50 pan=0.35 reverb=0.45 vel=mp
+%part viola program=viola volume=0.46 pan=0.12 reverb=0.40 vel=mp
+%part cello program=cello volume=0.60 pan=-0.30 reverb=0.35 vel=mp
+%part contrabass program=contrabass volume=0.55 pan=-0.10 reverb=0.25 vel=mp
+%part harp program=orchestral_harp volume=0.42 pan=0.40 reverb=0.45 vel=mp
+%part horn program=french_horn volume=0.48 pan=0.00 reverb=0.45 vel=mp
+%part timp program=timpani volume=0.50 pan=0.00 reverb=0.30 vel=mf
+%part glock program=glockenspiel volume=0.34 pan=-0.40 reverb=0.45 vel=mp
+
+%cc violin at=0 cc=expression value=64
+%cc violin at=48 cc=expression value=84
+%cc violin at=80 cc=expression value=118
+%cc violin at=128 cc=expression value=78
+%cc viola at=16 cc=expression value=70
+%cc viola at=80 cc=expression value=100
+%cc horn at=80 cc=expression value=110
+%cc horn at=128 cc=expression value=70
+%cc flute at=16 cc=expression value=88
+%cc flute at=80 cc=expression value=112
+%cc oboe at=48 cc=expression value=96
+%cc clarinet at=48 cc=expression value=86
+
+# =====================================================================
+# 伴奏音型定义（每个 def 恰好一小节 = 4 拍）
+# =====================================================================
+
+# 小提琴 —— 全音符和弦铺底（高声部）
+%def vnDm
+[A4,D5,F5]:4 |
+%enddef
+%def vnG
+[B4,D5,G5]:4 |
+%enddef
+%def vnC
+[G4,C5,E5]:4 |
+%enddef
+%def vnAm
+[A4,C5,E5]:4 |
+%enddef
+%def vnF
+[A4,C5,F5]:4 |
+%enddef
+%def vnA
+[C#5,E5,A5]:4 |
+%enddef
+%def vnEm
+[B4,E5,G5]:4 |
+%enddef
+
+# 中提琴 —— 切分式的偏拍和弦（r 1 [和弦] 1 r 1 [和弦] 1）
+%def vaDm
+r:1 [A3,D4,F4]:1 r:1 [A3,D4,F4]:1 |
+%enddef
+%def vaG
+r:1 [B3,D4,G4]:1 r:1 [B3,D4,G4]:1 |
+%enddef
+%def vaC
+r:1 [G3,C4,E4]:1 r:1 [G3,C4,E4]:1 |
+%enddef
+%def vaAm
+r:1 [A3,C4,E4]:1 r:1 [A3,C4,E4]:1 |
+%enddef
+%def vaF
+r:1 [A3,C4,F4]:1 r:1 [A3,C4,F4]:1 |
+%enddef
+%def vaA
+r:1 [C#4,E4,A4]:1 r:1 [C#4,E4,A4]:1 |
+%enddef
+%def vaEm
+r:1 [B3,E4,G4]:1 r:1 [B3,E4,G4]:1 |
+%enddef
+
+# 大提琴 —— 行走低音（四分音符，根音–五度–六度–五度）
+%def cwDm
+D2:1 A2:1 F2:1 A2:1 |
+%enddef
+%def cwG
+G2:1 D3:1 B2:1 D3:1 |
+%enddef
+%def cwC
+C3:1 G2:1 E3:1 G2:1 |
+%enddef
+%def cwAm
+A2:1 E3:1 C3:1 E3:1 |
+%enddef
+%def cwF
+F2:1 C3:1 A2:1 C3:1 |
+%enddef
+%def cwA
+A2:1 E3:1 C#3:1 E3:1 |
+%enddef
+%def cwEm
+E2:1 B2:1 G2:1 B2:1 |
+%enddef
+
+# 大提琴 —— 二分音符（引子与尾声）
+%def chDm
+D2:2 A2:2 |
+%enddef
+%def chG
+G2:2 D3:2 |
+%enddef
+%def chC
+C3:2 G2:2 |
+%enddef
+%def chAm
+A2:2 E3:2 |
+%enddef
+%def chF
+F2:2 C3:2 |
+%enddef
+%def chA
+A2:2 E3:2 |
+%enddef
+%def chEm
+E2:2 B2:2 |
+%enddef
+
+# 低音提琴 —— 全音符根音
+%def cbDm
+D2:4 |
+%enddef
+%def cbG
+G2:4 |
+%enddef
+%def cbC
+C2:4 |
+%enddef
+%def cbAm
+A1:4 |
+%enddef
+%def cbF
+F2:4 |
+%enddef
+%def cbA
+A1:4 |
+%enddef
+%def cbEm
+E2:4 |
+%enddef
+
+# 竖琴 —— 八分音符分解和弦
+%def hpDm
+D3:0.5 A3:0.5 D4:0.5 F4:0.5 A4:0.5 F4:0.5 D4:0.5 A3:0.5 |
+%enddef
+%def hpG
+G3:0.5 D4:0.5 G4:0.5 B4:0.5 D5:0.5 B4:0.5 G4:0.5 D4:0.5 |
+%enddef
+%def hpC
+C3:0.5 G3:0.5 C4:0.5 E4:0.5 G4:0.5 E4:0.5 C4:0.5 G3:0.5 |
+%enddef
+%def hpAm
+A2:0.5 E3:0.5 A3:0.5 C4:0.5 E4:0.5 C4:0.5 A3:0.5 E3:0.5 |
+%enddef
+%def hpF
+F3:0.5 C4:0.5 F4:0.5 A4:0.5 C5:0.5 A4:0.5 F4:0.5 C4:0.5 |
+%enddef
+%def hpA
+A2:0.5 E3:0.5 C#4:0.5 E4:0.5 A4:0.5 E4:0.5 C#4:0.5 E3:0.5 |
+%enddef
+%def hpEm
+E3:0.5 B3:0.5 E4:0.5 G4:0.5 B4:0.5 G4:0.5 E4:0.5 B3:0.5 |
+%enddef
+
+# 圆号 —— 全音符和弦（高潮与尾声）
+%def hoDm
+[A3,D4,F4]:4 |
+%enddef
+%def hoG
+[B3,D4,G4]:4 |
+%enddef
+%def hoC
+[G3,C4,E4]:4 |
+%enddef
+%def hoAm
+[A3,C4,E4]:4 |
+%enddef
+%def hoF
+[A3,C4,F4]:4 |
+%enddef
+%def hoA
+[C#4,E4,A4]:4 |
+%enddef
+%def hoEm
+[B3,E4,G4]:4 |
+%enddef
+
+# =====================================================================
+# 竖琴 —— 全曲分解和弦
+# =====================================================================
+%notes harp
+$hpDm |
+$hpDm |
+$hpG |
+$hpA |
+$hpDm |
+$hpG |
+$hpC |
+$hpAm |
+$hpDm |
+$hpG |
+$hpF |
+$hpA |
+$hpF |
+$hpC |
+$hpG |
+$hpDm |
+$hpEm |
+$hpAm |
+$hpG |
+$hpA |
+$hpDm |
+$hpG |
+$hpC |
+$hpAm |
+$hpDm |
+$hpG |
+$hpF |
+$hpA |
+$hpF |
+$hpEm |
+$hpAm |
+$hpG |
+$hpF |
+$hpC |
+$hpAm |
+$hpA |
+$hpDm |
+$hpDm |
+$hpDm |
+$hpDm |
+
+
+# =====================================================================
+# 大提琴 —— 引子与尾声用二分音符，A / B / A' 用行走低音
+# =====================================================================
+%notes cello
+$chDm |
+$chDm |
+$chG |
+$chA |
+$cwDm |
+$cwG |
+$cwC |
+$cwAm |
+$cwDm |
+$cwG |
+$cwF |
+$cwA |
+$cwF |
+$cwC |
+$cwG |
+$cwDm |
+$cwEm |
+$cwAm |
+$cwG |
+$cwA |
+$cwDm |
+$cwG |
+$cwC |
+$cwAm |
+$cwDm |
+$cwG |
+$cwF |
+$cwA |
+$chF |
+$chEm |
+$chAm |
+$chG |
+$chF |
+$chC |
+$chAm |
+$chA |
+$chDm |
+$chDm |
+$chDm |
+$chDm |
+
+
+# =====================================================================
+# 低音提琴 —— 全音符根音，给整首曲子一个不动的底
+# =====================================================================
+%notes contrabass
+$cbDm |
+$cbDm |
+$cbG |
+$cbA |
+$cbDm |
+$cbG |
+$cbC |
+$cbAm |
+$cbDm |
+$cbG |
+$cbF |
+$cbA |
+$cbF |
+$cbC |
+$cbG |
+$cbDm |
+$cbEm |
+$cbAm |
+$cbG |
+$cbA |
+$cbDm |
+$cbG |
+$cbC |
+$cbAm |
+$cbDm |
+$cbG |
+$cbF |
+$cbA |
+$cbF |
+$cbEm |
+$cbAm |
+$cbG |
+$cbF |
+$cbC |
+$cbAm |
+$cbA |
+$cbDm |
+$cbDm |
+$cbDm |
+$cbDm |
+
+
+# =====================================================================
+# 长笛 —— A 主题（5-12）、A' 对位旋律（21-28）、尾声独白（29-40）
+# =====================================================================
+%notes flute
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+A4:1 D5:1.5 E5:0.5 F5:1 |
+G5:2 F5:1 E5:1 |
+D5:1 B4:1 A4:2 |
+A4:2 G4:1 F4:1 |
+D5:1 F5:1 A5:1 G5:1 |
+F5:2 D5:2 |
+A4:1 C5:1 F5:2 |
+E5:2 C#5:1 D5:1 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+A5:1 D6:1 C6:1 A5:1 |
+B5:1 D6:1 G5:1 F5:1 |
+E6:2 C6:2 |
+A5:1 G5:1 E5:1 C5:1 |
+D5:1 A5:1 D6:2 |
+C6:1 B5:1 G5:2 |
+F5:1 A5:1 C6:1 E6:1 |
+E5:1 C#5:1 A5:2 |
+C6:2 A5:1 F5:1 |
+E5:1 G5:1 B5:2 |
+A5:2 E5:1 C5:1 |
+D5:1 G5:1 B5:2 |
+A5:1 G5:1 F5:2 |
+E5:2 G5:2 |
+A5:1 C6:1 B5:1 A5:1 |
+G5:1 E5:1 C#5:1 A4:1 |
+D5:2 F5:2 |
+E5:1 F5:1 G5:1 A5:1 |
+A5:2 F5:1 D5:1 |
+D5:4 |
+
+# =====================================================================
+# 双簧管 —— B 段对答旋律（13-20）
+# =====================================================================
+%notes oboe
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+C5:1.5 A4:0.5 C5:1 F5:1 |
+E5:2 G5:1 E5:1 |
+D5:1 G5:1 B5:2 |
+A5:1 F5:1 D5:2 |
+B4:1 E5:1 G5:2 |
+A5:2 C6:1 A5:1 |
+B5:1 A5:1 G5:2 |
+E5:1 C#5:1 A4:2 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+
+# =====================================================================
+# 单簧管 —— B 段内声部（13-20），与双簧管交替出现
+# =====================================================================
+%notes clarinet
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+A4:2 C5:2 |
+G4:2 E4:2 |
+B4:2 G4:2 |
+F4:2 A4:2 |
+G4:2 B4:2 |
+E4:2 A4:2 |
+D4:2 B4:2 |
+E4:2 C#5:2 |
+
+# =====================================================================
+# 小提琴 —— 铺底（5-12, 13-20, 29-40）；高潮时演奏 A 主题高八度
+# =====================================================================
+%notes violin
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+$vnDm |
+$vnG |
+$vnC |
+$vnAm |
+$vnDm |
+$vnG |
+$vnF |
+$vnA |
+$vnF |
+$vnC |
+$vnG |
+$vnDm |
+$vnEm |
+$vnAm |
+$vnG |
+$vnA |
+A5:1 D6:1.5 E6:0.5 F6:1 |
+G6:2 F6:1 E6:1 |
+D6:1 B5:1 A5:2 |
+A5:2 G5:1 F5:1 |
+D6:1 F6:1 A6:1 G6:1 |
+F6:2 D6:2 |
+A5:1 C6:1 F6:2 |
+E6:2 C#6:1 D6:1 |
+$vnF |
+$vnEm |
+$vnAm |
+$vnG |
+$vnF |
+$vnC |
+$vnAm |
+$vnA |
+$vnDm |
+$vnDm |
+$vnDm |
+$vnDm |
+
+
+# =====================================================================
+# 中提琴 —— 偏拍和弦（5-12, 13-20, 21-28）；尾声休止
+# =====================================================================
+%notes viola
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+$vaDm |
+$vaG |
+$vaC |
+$vaAm |
+$vaDm |
+$vaG |
+$vaF |
+$vaA |
+$vaF |
+$vaC |
+$vaG |
+$vaDm |
+$vaEm |
+$vaAm |
+$vaG |
+$vaA |
+$vaDm |
+$vaG |
+$vaC |
+$vaAm |
+$vaDm |
+$vaG |
+$vaF |
+$vaA |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+
+
+# =====================================================================
+# 圆号 —— 高潮与尾声的和声柱
+# =====================================================================
+%notes horn
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+$hoDm |
+$hoG |
+$hoC |
+$hoAm |
+$hoDm |
+$hoG |
+$hoF |
+$hoA |
+$hoF |
+$hoEm |
+$hoAm |
+$hoG |
+$hoF |
+$hoC |
+$hoAm |
+$hoA |
+$hoDm |
+$hoDm |
+$hoDm |
+$hoDm |
+
+
+# =====================================================================
+# 定音鼓 —— 高潮根音，尾声两次轻击
+# =====================================================================
+%notes timp
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+D2:2 D2:2 |
+G2:2 G2:2 |
+C2:2 C2:2 |
+A1:2 A1:2 |
+D2:2 D2:2 |
+G2:2 G2:2 |
+F2:2 F2:2 |
+A1:2 A1:2 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+A1:2 A1:2 |
+r:4 |
+r:4 |
+r:4 |
+D2:4 |
+
+
+# =====================================================================
+# 钟琴 —— 闪光点（每段一两下）
+# =====================================================================
+%notes glock
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:2 C#6:1 E6:1 |
+r:4 |
+r:4 |
+r:4 |
+r:2 A5:1 D6:1 |
+r:4 |
+r:4 |
+r:4 |
+r:2 E6:1 A5:1 |
+r:4 |
+r:4 |
+r:4 |
+r:2 A5:1 C6:1 |
+r:4 |
+r:4 |
+r:4 |
+A5:1 E6:1 r:2 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:4 |
+r:2 A5:1 E6:1 |
+r:4 |
+r:4 |
+r:4 |
+D6:4 |

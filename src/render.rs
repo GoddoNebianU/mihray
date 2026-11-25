@@ -90,11 +90,7 @@ pub fn export_project(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let snapshot = snapshot(project_path)?;
 
-    let timeline_end = snapshot
-        .scenes
-        .iter()
-        .map(|scene| scene.start + scene.duration)
-        .fold(f64::NEG_INFINITY, f64::max);
+    let timeline_end = timeline_end(&snapshot);
     if snapshot.scenes.is_empty() || timeline_end <= 0.0 {
         return Err("工程没有可导出的内容".to_owned());
     }
@@ -168,7 +164,7 @@ fn validate_options(options: &ExportOptions) -> Result<(), String> {
 struct SceneData {
     track: usize,
     start: f64,
-    duration: f64,
+    duration_beats: f64,
     events: Vec<TimedEvent>,
 }
 
@@ -177,12 +173,35 @@ struct TrackSettings {
     program: u8,
     volume: f32,
     muted: bool,
+    solo: bool,
+    channel: u8,
 }
 
 struct Snapshot {
     soundfont: PathBuf,
+    bpm: f64,
     scenes: Vec<SceneData>,
     tracks: Vec<TrackSettings>,
+}
+
+fn transport_bpm(bpm: f64) -> f64 {
+    if bpm.is_finite() && bpm > 0.0 {
+        bpm
+    } else {
+        project::DEFAULT_BPM
+    }
+}
+
+fn scene_duration_seconds(duration_beats: f64, bpm: f64) -> f64 {
+    duration_beats * 60.0 / transport_bpm(bpm)
+}
+
+fn timeline_end(snapshot: &Snapshot) -> f64 {
+    snapshot
+        .scenes
+        .iter()
+        .map(|scene| scene.start + scene_duration_seconds(scene.duration_beats, snapshot.bpm))
+        .fold(f64::NEG_INFINITY, f64::max)
 }
 
 fn snapshot(project_path: &Path) -> Result<Snapshot, String> {
@@ -190,13 +209,17 @@ fn snapshot(project_path: &Path) -> Result<Snapshot, String> {
         .map_err(|error| format!("锁定工程失败: {error}"))?;
     let project = project::load(project_path)?;
     let soundfont = project::resolve(project_path, &project.soundfont);
+    let bpm = transport_bpm(project.bpm);
     let tracks = project
         .tracks
         .iter()
-        .map(|track| TrackSettings {
+        .enumerate()
+        .map(|(index, track)| TrackSettings {
             program: track.program,
             volume: track.volume,
             muted: track.muted,
+            solo: track.solo,
+            channel: track.effective_channel(index),
         })
         .collect();
 
@@ -211,7 +234,7 @@ fn snapshot(project_path: &Path) -> Result<Snapshot, String> {
             scenes.push(SceneData {
                 track: track_index,
                 start: f64::from(scene.start),
-                duration: parsed.duration,
+                duration_beats: parsed.duration_beats,
                 events: parsed.events,
             });
         }
@@ -220,6 +243,7 @@ fn snapshot(project_path: &Path) -> Result<Snapshot, String> {
 
     Ok(Snapshot {
         soundfont,
+        bpm,
         scenes,
         tracks,
     })
@@ -231,12 +255,24 @@ struct Scheduled {
     event: NoteEvent,
 }
 
+fn track_audible(tracks: &[TrackSettings], index: usize) -> bool {
+    let Some(track) = tracks.get(index) else {
+        return false;
+    };
+    let any_solo = tracks.iter().any(|track| track.solo);
+    !track.muted && (!any_solo || track.solo)
+}
+
 fn build_events(snapshot: &Snapshot) -> Vec<Scheduled> {
+    let seconds_per_beat = 60.0 / transport_bpm(snapshot.bpm);
     let mut events = Vec::new();
     for scene in &snapshot.scenes {
+        if !track_audible(&snapshot.tracks, scene.track) {
+            continue;
+        }
         for timed in &scene.events {
             events.push(Scheduled {
-                time: scene.start + timed.time,
+                time: scene.start + timed.beat * seconds_per_beat,
                 track: scene.track,
                 event: timed.event.clone(),
             });

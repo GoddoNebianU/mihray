@@ -1,0 +1,4 @@
+%score bpm=120
+%def outer
+$inner |
+%enddef

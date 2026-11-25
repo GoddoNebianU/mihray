@@ -1,0 +1,5 @@
+%score bpm=120
+%part p program=violin channel=1
+%timesig at=2 3/4
+%notes p
+C4:4 |

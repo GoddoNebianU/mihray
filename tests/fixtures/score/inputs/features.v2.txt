@@ -1,0 +1,37 @@
+%score bpm=96 ts=4/4 ppq=480 key=Am humanize=0,0 seed=1 pickup=1
+
+# A one-beat pickup bar, then full bars. The meter changes on bar boundaries:
+# 4/4 -> 3/4 at beat 5 and 3/4 -> 6/8 at beat 8.
+%part piano program=acoustic_grand_piano channel=1 volume=0.8 pan=-0.2 reverb=0.2 vel=mf
+%part bass program=electric_bass_finger channel=2 vel=p
+%part kit channel=10 vel=mp
+
+%def turn
+C4:1 D4:1 E4:1 F4:1 |
+%enddef
+
+%timesig at=5 3/4
+%timesig at=8 6/8
+%tempo at=5 bpm=104
+%marker at=1 "verse"
+%marker at=5 "chorus"
+%cc piano at=2 cc=sustain value=127
+%pitchbend piano at=3 value=2048
+
+%notes piano
+C4:1 |
+$turn |
+G4:1~ G4:1 G4:1 |
+[C4,E4,G4]:3 |
+
+%notes bass
+r:1 |
+A2:2 E3:2 |
+A2:1 E3:1 A2:1 |
+A2:2 E3:1 |
+
+%notes kit
+r:1 |
+kick:1 closed_hat:1 snare:1 closed_hat:1 |
+kick:1 snare:1 closed_hat:1 |
+kick:1 snare:1 closed_hat:1 |

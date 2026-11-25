@@ -1,7 +1,8 @@
 mod editor;
 mod engine;
+mod timeline;
 
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Sense, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Vec2};
 use editor::{EditorAction, EditorState};
 use engine::{build_schedule, Engine, TrackState};
 use mihray::midi::{self, ParsedMidi};
@@ -17,6 +18,7 @@ const ROW_HEIGHT: f32 = 44.0;
 const RULER_HEIGHT: f32 = 28.0;
 const GUTTER_WIDTH: f32 = 150.0;
 const WATCH_INTERVAL: Duration = Duration::from_millis(100);
+const PREVIEW_NOTE_SECONDS: f64 = 0.5;
 
 const GM_NAMES: [&str; 128] = [
     "Piano", "Bright Piano", "Electric Grand", "Honky-tonk", "Electric Piano 1",
@@ -57,13 +59,14 @@ const DRUM_KITS: [&str; 9] = [
     "Standard", "Room", "Power", "Electronic", "TR-808", "Jazz", "Brush", "Orchestra", "SFX",
 ];
 
-/// MIDI 通道 10（0 基的 track 索引 9）使用 GM 打击乐组编号 0..=8。
+/// MIDI 通道 10（0 基的通道号 9）使用 GM 打击乐组编号 0..=8。
 fn drum_kit_name(program: u8) -> &'static str {
     DRUM_KITS.get(program as usize).copied().unwrap_or("Standard")
 }
 
-fn program_label(track_index: usize, program: u8) -> String {
-    if track_index == 9 {
+/// `channel` 是该轨道实际占用的 MIDI 通道（见 `Track::effective_channel`）。
+fn program_label(channel: u8, program: u8) -> String {
+    if channel == 9 {
         let p = if (program as usize) < DRUM_KITS.len() {
             program
         } else {
@@ -73,6 +76,15 @@ fn program_label(track_index: usize, program: u8) -> String {
     } else {
         let p = program.min(127);
         format!("{} {}", p + 1, GM_NAMES[p as usize])
+    }
+}
+
+/// 打击通道只接受 GM 打击乐组 0..=8；其他通道使用完整 GM program 范围。
+fn channel_program(channel: u8, program: u8) -> u8 {
+    if channel == 9 {
+        program.min(8)
+    } else {
+        program.min(127)
     }
 }
 
@@ -113,6 +125,7 @@ struct DawApp {
     last_watch: Instant,
     editor: Option<EditorState>,
     pending_external: bool,
+    pending_editor_restore: Option<(bool, Vec<PathBuf>)>,
     fonts_installed: bool,
     export_path: String,
     export_format: AudioFormat,
@@ -147,6 +160,7 @@ impl DawApp {
             last_watch: Instant::now(),
             editor: None,
             pending_external: false,
+            pending_editor_restore: None,
             fonts_installed: false,
             export_path: "export.wav".to_owned(),
             export_format: AudioFormat::Wav,
@@ -164,10 +178,16 @@ impl DawApp {
         self.project
             .tracks
             .iter()
-            .map(|track| TrackState {
-                program: track.program.min(127),
-                volume: track.volume,
-                muted: track.muted,
+            .enumerate()
+            .map(|(index, track)| {
+                let channel = track.effective_channel(index);
+                TrackState {
+                    program: channel_program(channel, track.program),
+                    volume: track.volume,
+                    muted: track.muted,
+                    solo: track.solo,
+                    channel,
+                }
             })
             .collect()
     }
@@ -197,6 +217,7 @@ impl DawApp {
         let abs = resolve(&self.project_path, &candidate);
         let midi_dir = project::project_dir(&self.project_path).join("midi");
         let default = ParsedMidi::default();
+        let bpm = transport_bpm(self.project.bpm);
         let lock = match project::ProjectLock::acquire_timeout(
             &self.project_path,
             Duration::from_millis(500),
@@ -209,7 +230,7 @@ impl DawApp {
         };
         let write = fs::create_dir_all(&midi_dir)
             .map_err(|err| format!("创建 {} 失败: {err}", midi_dir.display()))
-            .and_then(|()| midi::write_notes(&abs, &[], default.bpm, default.ppq));
+            .and_then(|()| midi::write_notes(&abs, &[], bpm, default.ppq));
         drop(lock);
         if let Err(err) = write {
             self.error = Some(err.clone());
@@ -252,13 +273,14 @@ impl DawApp {
         self.selected_track = track_index;
         self.error = None;
         self.pending_external = false;
+        let project_bpm = transport_bpm(self.project.bpm);
         let mut editor = EditorState::new(
             track_index,
             scene_index,
             name,
             color,
             parsed.notes,
-            parsed.bpm,
+            project_bpm,
             parsed.ppq,
         );
         editor.set_source(path);
@@ -275,7 +297,7 @@ impl DawApp {
             return;
         };
         let notes = editor.notes.clone();
-        let bpm = editor.bpm;
+        let bpm = transport_bpm(self.project.bpm);
         let ppq = editor.ppq;
         if self.editor.as_ref().and_then(|editor| editor.source()) != Some(path.as_path()) {
             self.editor = None;
@@ -370,6 +392,14 @@ impl DawApp {
         midi_changed: bool,
         changed_paths: &[PathBuf],
     ) {
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.is_dragging())
+        {
+            self.pending_editor_restore = Some((midi_changed, changed_paths.to_vec()));
+            return;
+        }
         let Some((track_index, scene_index)) =
             self.editor.as_ref().map(|editor| (editor.track, editor.scene))
         else {
@@ -399,8 +429,10 @@ impl DawApp {
             )
         };
         let mut set_pending = false;
+        let project_bpm = transport_bpm(self.project.bpm);
         if let Some(editor) = &mut self.editor {
             editor.retarget(track_index, scene_index, name, color);
+            editor.bpm = project_bpm;
             if midi_changed {
                 if editor.is_dragging() {
                     if changed_paths.iter().any(|changed| changed == &path) {
@@ -428,11 +460,13 @@ impl DawApp {
                 self.midi.get(&path).map(|midi| (index, scene.start as f64, midi))
             })
             .collect();
+        let bpm = transport_bpm(self.project.bpm);
+        let seconds_per_beat = 60.0 / bpm;
         let duration = entries
             .iter()
-            .map(|(_, start, midi)| start + midi.duration)
+            .map(|(_, start, midi)| start + midi.duration_beats * seconds_per_beat)
             .fold(0.0, f64::max);
-        let events = build_schedule(entries);
+        let events = build_schedule(entries, bpm);
         let tracks = self.track_states();
         self.engine.set_schedule(events, duration, tracks);
     }
@@ -473,6 +507,7 @@ impl DawApp {
     }
 
     fn persist(&mut self) {
+        project::normalize_channels(&mut self.project);
         let lock = match project::ProjectLock::acquire_timeout(
             &self.project_path,
             Duration::from_millis(500),
@@ -676,7 +711,18 @@ impl DawApp {
     }
 }
 
+fn transport_bpm(bpm: f64) -> f64 {
+    if bpm.is_finite() && bpm > 0.0 {
+        bpm
+    } else {
+        project::DEFAULT_BPM
+    }
+}
+
 fn schedule_relevant_changed(old: &Project, new: &Project) -> bool {
+    if (old.bpm - new.bpm).abs() > f64::EPSILON {
+        return true;
+    }
     if old.tracks.len() != new.tracks.len() {
         return true;
     }
@@ -701,10 +747,14 @@ fn schedule_relevant_changed(old: &Project, new: &Project) -> bool {
 /// 两侧都改动同一处无法安全合并时返回错误，由调用方保留外部版本。
 fn merge_projects(base: &Project, local: &Project, disk: &Project) -> Result<Project, String> {
     if local == base {
-        return Ok(disk.clone());
+        let mut merged = disk.clone();
+        project::normalize_channels(&mut merged);
+        return Ok(merged);
     }
     if disk == base {
-        return Ok(local.clone());
+        let mut merged = local.clone();
+        project::normalize_channels(&mut merged);
+        return Ok(merged);
     }
     if local.tracks.len() < base.tracks.len() || disk.tracks.len() < base.tracks.len() {
         return Err("concurrent track removal".to_owned());
@@ -715,6 +765,12 @@ fn merge_projects(base: &Project, local: &Project, disk: &Project) -> Result<Pro
     }
     if local.loop_playback != base.loop_playback {
         merged.loop_playback = local.loop_playback;
+    }
+    if local.bpm != base.bpm {
+        merged.bpm = local.bpm;
+    }
+    if local.key != base.key {
+        merged.key = local.key.clone();
     }
 
     let max_len = base
@@ -741,6 +797,12 @@ fn merge_projects(base: &Project, local: &Project, disk: &Project) -> Result<Pro
                 }
                 if local_track.muted != base_track.muted {
                     track.muted = local_track.muted;
+                }
+                if local_track.solo != base_track.solo {
+                    track.solo = local_track.solo;
+                }
+                if local_track.channel != base_track.channel {
+                    track.channel = local_track.channel;
                 }
                 track.scenes = merge_scenes(
                     index,
@@ -773,6 +835,7 @@ fn merge_projects(base: &Project, local: &Project, disk: &Project) -> Result<Pro
         }
     }
     merged.tracks = tracks;
+    project::normalize_channels(&mut merged);
     Ok(merged)
 }
 
@@ -855,6 +918,9 @@ impl eframe::App for DawApp {
             self.engine.toggle();
         }
 
+        let mut bpm_edit: Option<f64> = None;
+        let mut bpm_commit = false;
+        let mut key_edit: Option<String> = None;
         egui::Panel::top("transport").show(ui, |ui| {
             ui.horizontal(|ui| {
                 let label = if self.engine.is_playing() { "Pause" } else { "Play" };
@@ -885,6 +951,40 @@ impl eframe::App for DawApp {
                     self.project.loop_playback = looped;
                     self.apply_loop();
                     self.persist();
+                }
+                ui.separator();
+                ui.label("BPM");
+                let mut bpm = transport_bpm(self.project.bpm);
+                let bpm_response = ui.add(
+                    egui::DragValue::new(&mut bpm)
+                        .range(20.0..=400.0)
+                        .speed(0.5)
+                        .max_decimals(2),
+                );
+                if bpm_response.changed() {
+                    bpm_edit = Some(bpm);
+                }
+                if bpm_response.drag_stopped() || bpm_response.lost_focus() {
+                    bpm_commit = true;
+                }
+                ui.separator();
+                ui.label("Key");
+                let mut key = self.project.key.clone();
+                egui::ComboBox::from_id_salt("project-key")
+                    .selected_text(key.clone())
+                    .width(64.0)
+                    .show_ui(ui, |ui| {
+                        for candidate in project::KEY_SIGNATURES {
+                            if ui
+                                .selectable_label(key == candidate, candidate)
+                                .clicked()
+                            {
+                                key = candidate.to_owned();
+                            }
+                        }
+                    });
+                if key != self.project.key {
+                    key_edit = Some(key);
                 }
             });
             ui.horizontal(|ui| {
@@ -926,6 +1026,29 @@ impl eframe::App for DawApp {
             }
         });
 
+        if let Some(bpm) = bpm_edit {
+            let bpm = transport_bpm(bpm.clamp(20.0, 400.0));
+            if (self.project.bpm - bpm).abs() > f64::EPSILON {
+                self.project.bpm = bpm;
+                self.apply_schedule();
+                if let Some(editor) = &mut self.editor {
+                    editor.bpm = bpm;
+                }
+            }
+        }
+        let mut project_settings_dirty = false;
+        if let Some(key) = key_edit {
+            if project::is_valid_key(&key) && key != self.project.key {
+                self.project.key = key;
+                project_settings_dirty = true;
+            }
+        }
+        if project_settings_dirty
+            || (bpm_commit && self.project.bpm != self.base_project.bpm)
+        {
+            self.persist();
+        }
+
         let mut dirty_meta = false;
         let mut dirty_mixer = false;
         let mut schedule_commit = false;
@@ -966,10 +1089,11 @@ impl eframe::App for DawApp {
                                 })
                                 .inner;
                             let previous_program = track.program;
+                            let channel = track.effective_channel(track_index);
                             egui::ComboBox::from_id_salt(format!("program-{track_index}"))
-                                .selected_text(program_label(track_index, track.program))
+                                .selected_text(program_label(channel, track.program))
                                 .show_ui(ui, |ui| {
-                                    if track_index == 9 {
+                                    if channel == 9 {
                                         ui.label("GM drum kit (Ch 10)");
                                         for kit in 0..=8u8 {
                                             ui.selectable_value(
@@ -998,7 +1122,13 @@ impl eframe::App for DawApp {
                                         .changed()
                                 })
                                 .inner;
-                            dirty_mixer |= ui.checkbox(&mut track.muted, "Mute").changed();
+                            dirty_mixer |= ui
+                                .horizontal(|ui| {
+                                    let muted = ui.checkbox(&mut track.muted, "Mute").changed();
+                                    let solo = ui.checkbox(&mut track.solo, "Solo").changed();
+                                    muted || solo
+                                })
+                                .inner;
                             ui.separator();
                             for (scene_index, scene) in track.scenes.iter_mut().enumerate() {
                                 dirty_meta |= ui
@@ -1056,6 +1186,7 @@ impl eframe::App for DawApp {
                 name: format!("Track {}", index + 1),
                 ..Track::default()
             });
+            project::normalize_channels(&mut self.project);
             self.selected_track = index;
             self.refresh_tracks();
             dirty_meta = true;
@@ -1095,29 +1226,19 @@ impl eframe::App for DawApp {
         }
 
         let mut editor_action = EditorAction::default();
-        if self.editor.is_some() {
-            let position = self.engine.position();
-            let scene_start = self
-                .editor
-                .as_ref()
-                .and_then(|editor| {
-                    self.project
-                        .tracks
-                        .get(editor.track)?
-                        .scenes
-                        .get(editor.scene)
-                })
-                .map(|scene| scene.start as f64)
-                .unwrap_or(0.0);
-            if let Some(editor) = &mut self.editor {
-                egui::Panel::bottom("piano-roll")
-                    .resizable(true)
-                    .default_size(320.0)
-                    .show(ui, |ui| {
-                        editor_action = editor.show_at(ui, position, scene_start);
-                    });
-            }
-        }
+        let position = self.engine.position();
+        let editor_scene_start = self
+            .editor
+            .as_ref()
+            .and_then(|editor| {
+                self.project
+                    .tracks
+                    .get(editor.track)?
+                    .scenes
+                    .get(editor.scene)
+            })
+            .map(|scene| scene.start as f64)
+            .unwrap_or(0.0);
 
         if self.pending_external
             && self
@@ -1135,9 +1256,23 @@ impl eframe::App for DawApp {
         let mut drag: Vec<(usize, usize, f32)> = Vec::new();
         let mut scene_drag_released = false;
         let mut seek: Option<f32> = None;
+        let mut seek_play = false;
         let pps = self.pixels_per_second;
 
         egui::CentralPanel::default_margins().show(ui, |ui| {
+            if self.editor.is_some() {
+                let ghosts = editor_ghosts(
+                    &self.project,
+                    &self.project_path,
+                    &self.midi,
+                    self.editor.as_ref(),
+                );
+                if let Some(editor) = &mut self.editor {
+                    editor_action =
+                        editor.show_at_with_ghosts(ui, position, editor_scene_start, &ghosts);
+                }
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.label("Zoom");
                 ui.add(egui::Slider::new(&mut self.pixels_per_second, 10.0..=240.0).show_value(false));
@@ -1145,42 +1280,80 @@ impl eframe::App for DawApp {
                 ui.separator();
                 ui.label("双击场景打开钢琴卷帘");
             });
+            let bpm = transport_bpm(self.project.bpm);
+            let row_count = self.project.tracks.len();
+            let timeline_height = RULER_HEIGHT + ROW_HEIGHT * row_count as f32;
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(
                     Vec2::new(GUTTER_WIDTH, ui.available_height()),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        ui.add_space(RULER_HEIGHT);
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        let (gutter, _) = ui.allocate_exact_size(
+                            Vec2::new(GUTTER_WIDTH, timeline_height),
+                            Sense::hover(),
+                        );
+                        let origin = gutter.left_top();
                         for (index, track) in self.project.tracks.iter().enumerate() {
-                            let (rect, response) =
-                                ui.allocate_exact_size(Vec2::new(GUTTER_WIDTH, ROW_HEIGHT), Sense::click());
+                            let rect = timeline::row_rect(
+                                origin,
+                                RULER_HEIGHT,
+                                ROW_HEIGHT,
+                                GUTTER_WIDTH,
+                                index,
+                            );
+                            let response = ui.interact(
+                                rect,
+                                ui.id().with(("gutter-row", index)),
+                                Sense::click(),
+                            );
                             if response.clicked() {
                                 self.selected_track = index;
                             }
                             if self.selected_track == index {
                                 ui.painter().rect_filled(rect, 2.0, Color32::from_gray(55));
                             }
+                            let audible = project::is_track_audible(&self.project.tracks, index);
+                            let color = if track.muted {
+                                Color32::from_rgb(200, 100, 100)
+                            } else if !audible {
+                                Color32::from_gray(110)
+                            } else if track.solo {
+                                Color32::from_rgb(235, 205, 95)
+                            } else {
+                                Color32::WHITE
+                            };
+                            let suffix = if track.muted {
+                                " [M]"
+                            } else if !audible {
+                                " [--]"
+                            } else if track.solo {
+                                " [S]"
+                            } else {
+                                ""
+                            };
                             ui.painter().text(
                                 rect.left_top() + Vec2::new(6.0, 12.0),
                                 Align2::LEFT_TOP,
-                                format!("{}  {}", index + 1, track.name),
+                                format!("{}  {}{}", index + 1, track.name, suffix),
                                 FontId::proportional(12.0),
-                                if track.muted {
-                                    Color32::from_rgb(200, 100, 100)
-                                } else {
-                                    Color32::WHITE
-                                },
+                                color,
                             );
                         }
                     },
                 );
                 egui::ScrollArea::horizontal().id_salt("timeline").show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        let view_width = ((self.engine.duration() + 4.0).max(20.0) as f32) * pps;
-                        let (ruler, ruler_response) = ui.allocate_exact_size(
-                            Vec2::new(view_width, RULER_HEIGHT),
-                            Sense::click(),
-                        );
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    let view_width = ((self.engine.duration() + 4.0).max(20.0) as f32) * pps;
+                    let (content, _) = ui.allocate_exact_size(
+                        Vec2::new(view_width, timeline_height),
+                        Sense::hover(),
+                    );
+                    let origin = content.left_top();
+                    let ruler = Rect::from_min_size(origin, Vec2::new(view_width, RULER_HEIGHT));
+                    let ruler_response =
+                        ui.interact(ruler, ui.id().with("timeline-ruler"), Sense::click());
+                    {
                         let ruler_painter = ui.painter();
                         ruler_painter.rect_filled(ruler, 2.0, Color32::from_gray(40));
                         let step = if pps < 30.0 { 5.0 } else { 1.0 };
@@ -1200,93 +1373,118 @@ impl eframe::App for DawApp {
                             );
                             second += step;
                         }
-                        if ruler_response.clicked() {
-                            if let Some(pos) = ruler_response.interact_pointer_pos() {
-                                seek = Some(((pos.x - ruler.left()) / pps).max(0.0));
-                            }
+                    }
+                    if let Some(pos) = ruler_response.interact_pointer_pos() {
+                        let seconds = ((pos.x - ruler.left()) / pps).max(0.0);
+                        if ruler_response.double_clicked() {
+                            seek = Some(seconds);
+                            seek_play = true;
+                        } else if ruler_response.clicked() {
+                            seek = Some(seconds);
                         }
+                    }
 
-                        for (track_index, track) in self.project.tracks.iter().enumerate() {
-                            let (row, _) = ui.allocate_exact_size(
-                                Vec2::new(view_width, ROW_HEIGHT),
-                                Sense::hover(),
+                    let visible = ui.clip_rect();
+                    for (track_index, track) in self.project.tracks.iter().enumerate() {
+                        let row = timeline::row_rect(
+                            origin,
+                            RULER_HEIGHT,
+                            ROW_HEIGHT,
+                            view_width,
+                            track_index,
+                        );
+                        ui.painter().rect_filled(
+                            row,
+                            2.0,
+                            if track_index % 2 == 0 {
+                                Color32::from_gray(32)
+                            } else {
+                                Color32::from_gray(38)
+                            },
+                        );
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(row.left(), row.bottom()),
+                                Pos2::new(row.right(), row.bottom()),
+                            ],
+                            egui::Stroke::new(1.0, Color32::from_gray(55)),
+                        );
+                        for (scene_index, scene) in track.scenes.iter().enumerate() {
+                            let path = resolve(&self.project_path, &scene.file);
+                            let parsed = self.midi.get(&path);
+                            let duration_seconds = match parsed {
+                                Some(parsed) => {
+                                    timeline::scene_seconds(parsed.duration_beats, bpm)
+                                }
+                                None => 1.0,
+                            };
+                            let scene_rect =
+                                timeline::scene_rect(row, scene.start, duration_seconds, pps);
+                            let response = ui.interact(
+                                scene_rect,
+                                ui.id().with(("timeline-scene", track_index, scene_index)),
+                                Sense::click_and_drag(),
                             );
+                            let color = TRACK_COLORS[track_index % TRACK_COLORS.len()];
                             ui.painter().rect_filled(
-                                row,
-                                2.0,
-                                if track_index % 2 == 0 {
-                                    Color32::from_gray(32)
+                                scene_rect,
+                                3.0,
+                                if response.dragged() {
+                                    color.gamma_multiply(1.35)
                                 } else {
-                                    Color32::from_gray(38)
+                                    color
                                 },
                             );
-                            ui.painter().line_segment(
-                                [
-                                    Pos2::new(row.left(), row.bottom()),
-                                    Pos2::new(row.right(), row.bottom()),
-                                ],
-                                egui::Stroke::new(1.0, Color32::from_gray(55)),
+                            ui.painter().rect_stroke(
+                                scene_rect,
+                                3.0,
+                                egui::Stroke::new(1.0, Color32::from_gray(220)),
+                                egui::StrokeKind::Inside,
                             );
-                            for (scene_index, scene) in track.scenes.iter().enumerate() {
-                                let path = resolve(&self.project_path, &scene.file);
-                                let length = self
-                                    .midi
-                                    .get(&path)
-                                    .map(|midi| midi.duration as f32)
-                                    .unwrap_or(1.0)
-                                    .max(0.1);
-                                let scene_rect = egui::Rect::from_min_size(
-                                    Pos2::new(row.left() + scene.start * pps, row.top() + 5.0),
-                                    Vec2::new((length * pps).max(10.0), ROW_HEIGHT - 10.0),
-                                );
-                                let response = ui.allocate_rect(scene_rect, Sense::click_and_drag());
-                                let color = TRACK_COLORS[track_index % TRACK_COLORS.len()];
-                                ui.painter().rect_filled(
+                            if let Some(parsed) = parsed {
+                                let note_color = Color32::from_black_alpha(110);
+                                for note_rect in timeline::thumbnail_note_rects(
                                     scene_rect,
-                                    3.0,
-                                    if response.dragged() {
-                                        color.gamma_multiply(1.35)
-                                    } else {
-                                        color
-                                    },
-                                );
-                                ui.painter().rect_stroke(
-                                    scene_rect,
-                                    3.0,
-                                    egui::Stroke::new(1.0, Color32::from_gray(220)),
-                                    egui::StrokeKind::Inside,
-                                );
-                                ui.painter().text(
-                                    scene_rect.left_top() + Vec2::new(5.0, 5.0),
-                                    Align2::LEFT_TOP,
-                                    &scene.name,
-                                    FontId::proportional(12.0),
-                                    Color32::WHITE,
-                                );
-                                if response.dragged() {
-                                    drag.push((track_index, scene_index, response.drag_delta().x / pps));
-                                }
-                                if response.drag_stopped() {
-                                    scene_drag_released = true;
-                                }
-                                if response.clicked() {
-                                    self.selected_track = track_index;
-                                }
-                                if response.double_clicked() {
-                                    open_editor_request = Some((track_index, scene_index));
+                                    visible,
+                                    &parsed.notes,
+                                    parsed.duration_beats,
+                                    bpm,
+                                    timeline::THUMBNAIL_MAX_NOTES,
+                                ) {
+                                    ui.painter().rect_filled(note_rect, 0.5, note_color);
                                 }
                             }
+                            ui.painter().text(
+                                scene_rect.left_top() + Vec2::new(5.0, 5.0),
+                                Align2::LEFT_TOP,
+                                &scene.name,
+                                FontId::proportional(12.0),
+                                Color32::WHITE,
+                            );
+                            if response.dragged() {
+                                drag.push((
+                                    track_index,
+                                    scene_index,
+                                    response.drag_delta().x / pps,
+                                ));
+                            }
+                            if response.drag_stopped() {
+                                scene_drag_released = true;
+                            }
+                            if response.clicked() {
+                                self.selected_track = track_index;
+                            }
+                            if response.double_clicked() {
+                                open_editor_request = Some((track_index, scene_index));
+                            }
                         }
-                        let play_x = ruler.left() + self.engine.position() as f32 * pps;
-                        painter_line(
-                            ui,
-                            Pos2::new(play_x, ruler.top()),
-                            Pos2::new(
-                                play_x,
-                                ruler.bottom() + self.project.tracks.len() as f32 * ROW_HEIGHT,
-                            ),
-                        );
-                    });
+                    }
+                    let play_x = ruler.left() + self.engine.position() as f32 * pps;
+                    painter_line(
+                        ui,
+                        Pos2::new(play_x, ruler.top()),
+                        Pos2::new(play_x, origin.y + timeline_height),
+                    );
                 });
             });
         });
@@ -1301,6 +1499,16 @@ impl eframe::App for DawApp {
         }
         if let Some(position) = seek {
             self.engine.seek(position as f64);
+            if seek_play {
+                self.engine.play();
+            }
+        }
+        if let Some(beat) = editor_action.seek_beats {
+            let seconds = editor_scene_start + beat * 60.0 / transport_bpm(self.project.bpm);
+            self.engine.seek(seconds.max(0.0));
+            if editor_action.play {
+                self.engine.play();
+            }
         }
         if editor_action.changed {
             self.save_editor();
@@ -1319,13 +1527,96 @@ impl eframe::App for DawApp {
             }
         }
         if editor_action.close {
+            self.engine.preview_cancel_all();
             self.editor = None;
             self.pending_external = false;
+        }
+        if !editor_action.close && !editor_action.previews.is_empty() {
+            let preview_channel = self.editor.as_ref().map(|editor| {
+                self.project
+                    .tracks
+                    .get(editor.track)
+                    .map(|track| track.effective_channel(editor.track))
+                    .unwrap_or((editor.track.min(15)) as u8)
+            });
+            if let Some(channel) = preview_channel {
+                for preview in &editor_action.previews {
+                    self.engine.preview_on(
+                        channel,
+                        preview.key,
+                        preview.velocity,
+                        PREVIEW_NOTE_SECONDS,
+                    );
+                }
+            }
         }
         if let Some((track, scene)) = open_editor_request {
             self.open_editor(track, scene);
         }
+        if self.pending_editor_restore.is_some()
+            && self
+                .editor
+                .as_ref()
+                .is_none_or(|editor| !editor.is_dragging())
+        {
+            if let Some((midi_changed, paths)) = self.pending_editor_restore.take() {
+                if self.editor.is_some() {
+                    self.restore_editor_after_project_reload(midi_changed, &paths);
+                }
+            }
+        }
     }
+}
+
+/// 把其他轨道/场景的音符映射到当前钢琴窗的拍网格上，作为幽灵音符参考。
+///
+/// 各场景的 `start` 是时间线上的秒，而音符 start/length 是各自场景的拍；
+/// 统一用工程 BPM 把场景起点的秒差换算成拍，才能与当前编辑器对齐。
+fn editor_ghosts(
+    project: &Project,
+    project_path: &std::path::Path,
+    midi: &HashMap<PathBuf, ParsedMidi>,
+    editor: Option<&EditorState>,
+) -> Vec<editor::GhostNote> {
+    const GHOST_LIMIT: usize = 4096;
+    let Some(editor) = editor else {
+        return Vec::new();
+    };
+    let Some(open_scene) = project
+        .tracks
+        .get(editor.track)
+        .and_then(|track| track.scenes.get(editor.scene))
+    else {
+        return Vec::new();
+    };
+    let open_start = open_scene.start as f64;
+    let open_bpm = transport_bpm(project.bpm);
+    let seconds_per_beat = 60.0 / open_bpm;
+    let mut ghosts = Vec::new();
+    'tracks: for (track_index, track) in project.tracks.iter().enumerate() {
+        let color = TRACK_COLORS[track_index % TRACK_COLORS.len()].gamma_multiply(0.5);
+        for (scene_index, scene) in track.scenes.iter().enumerate() {
+            if track_index == editor.track && scene_index == editor.scene {
+                continue;
+            }
+            let path = resolve(project_path, &scene.file);
+            let Some(parsed) = midi.get(&path) else {
+                continue;
+            };
+            for note in &parsed.notes {
+                ghosts.push(editor::GhostNote {
+                    key: note.key,
+                    start: (scene.start as f64 - open_start) / seconds_per_beat + note.start,
+                    length: note.length,
+                    color,
+                });
+                if ghosts.len() >= GHOST_LIMIT {
+                    break 'tracks;
+                }
+            }
+        }
+    }
+    ghosts
 }
 
 fn painter_line(ui: &mut egui::Ui, from: Pos2, to: Pos2) {
@@ -1357,6 +1648,14 @@ mod tests {
         assert!(program_label(0, 40).starts_with("41 "));
     }
 
+    #[test]
+    fn channel_program_restricts_drum_channel_only() {
+        assert_eq!(channel_program(9, 42), 8);
+        assert_eq!(channel_program(9, 3), 3);
+        assert_eq!(channel_program(0, 42), 42);
+        assert_eq!(channel_program(15, 200), 127);
+    }
+
     fn scene(file: &str, start: f32, name: &str) -> Scene {
         Scene {
             name: name.to_owned(),
@@ -1371,6 +1670,8 @@ mod tests {
             program,
             volume,
             muted: false,
+            solo: false,
+            channel: None,
             scenes,
         }
     }
@@ -1415,6 +1716,14 @@ mod tests {
         let mut file = old.clone();
         file.tracks[0].scenes[0].file = "midi/b.mid".to_owned();
         assert!(schedule_relevant_changed(&old, &file));
+    }
+
+    #[test]
+    fn schedule_detects_project_bpm_change() {
+        let old = base_project();
+        let mut new = old.clone();
+        new.bpm = 90.0;
+        assert!(schedule_relevant_changed(&old, &new));
     }
 
     #[test]
@@ -1521,6 +1830,34 @@ mod tests {
 
         assert_eq!(merged.soundfont, "other.sf2");
         assert!(merged.loop_playback);
+    }
+
+    #[test]
+    fn merge_keeps_local_bpm_and_disk_key() {
+        let base = base_project();
+        let mut local = base.clone();
+        local.bpm = 90.0;
+        let mut disk = base.clone();
+        disk.key = "Dm".to_owned();
+
+        let merged = merge_projects(&base, &local, &disk).unwrap();
+
+        assert_eq!(merged.bpm, 90.0);
+        assert_eq!(merged.key, "Dm");
+    }
+
+    #[test]
+    fn merge_keeps_local_solo_and_disk_channel() {
+        let base = base_project();
+        let mut local = base.clone();
+        local.tracks[0].solo = true;
+        let mut disk = base.clone();
+        disk.tracks[0].channel = Some(3);
+
+        let merged = merge_projects(&base, &local, &disk).unwrap();
+
+        assert!(merged.tracks[0].solo);
+        assert_eq!(merged.tracks[0].channel, Some(3));
     }
 
     #[test]

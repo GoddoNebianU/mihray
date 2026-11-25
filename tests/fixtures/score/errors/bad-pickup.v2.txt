@@ -1,0 +1,1 @@
+%score bpm=120 pickup=4

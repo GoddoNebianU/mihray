@@ -21,14 +21,16 @@ COMMANDS
 
   notes get --track <SEL> --scene <SEL>
       Print notes (beats) for a scene. Missing scene file is NOT_FOUND.
+      Reports project \"bpm\", the file's own \"file_bpm\", and \"ppq\".
 
   notes set --track <SEL> --scene <SEL>
-            (--notes <JSON> | --notes-file <PATH|->) [--bpm F] [--ppq N]
+            (--notes <JSON> | --notes-file <PATH|->) [--ppq N]
       Replace all notes. Empty array clears. Creates a missing scene file
-      with defaults bpm 120 / ppq 480, preserving existing tempo otherwise.
+      with ppq 480. Writes the project bpm; use \"project set --bpm\" to
+      change tempo.
 
   notes add --track <SEL> --scene <SEL>
-            (--notes <JSON> | --notes-file <PATH|->) [--bpm F] [--ppq N]
+            (--notes <JSON> | --notes-file <PATH|->) [--ppq N]
       Append notes, then sort by (start, key, length).
 
   notes transpose --track <SEL> --scene <SEL> --semitones <I32>
@@ -48,17 +50,29 @@ COMMANDS
       the MIDI file. Names must be unique within the track; file paths must
       not be referenced by another scene.
 
+  scene delete --track <SEL> --scene <SEL>
+      Remove scene metadata only; the .mid file is left on disk.
+
   track add [--name NAME] [--program N] [--volume F] [--muted BOOL]
+            [--solo BOOL]
       Append a track (maximum 16). Default name is the smallest unique
-      \"Track N\"; program 0, volume 0.8, muted false. Track index 9 (GM
-      channel 10 / drums) only accepts program 0..=8.
+      \"Track N\"; program 0, volume 0.8, muted false, solo false. Assigns
+      the smallest unused MIDI channel (0..=15). Channel 9 (GM channel 10 /
+      drums) only accepts program 0..=8.
 
   track set --track <SEL>
             [--name NAME] [--program N] [--volume F] [--muted BOOL]
-      Update track fields (at least one flag). Names must be unique.
+            [--solo BOOL]
+      Update track fields (at least one flag). Names must be unique. The
+      drum program restriction applies when the track's channel is 9.
 
-  project set [--loop BOOL] [--soundfont PATH]
-      Update project settings (at least one flag).
+  track delete --track <SEL>
+      Remove track metadata only; its .mid files are left on disk and the
+      remaining tracks keep their stable channels.
+
+  project set [--loop BOOL] [--soundfont PATH] [--bpm F] [--key NAME]
+      Update project settings (at least one flag). --bpm must be in
+      20..=400; --key must be one of the supported key signatures.
 
   export --output <PATH> [--format wav|mp3] [--start S] [--end S]
          [--sample-rate HZ]
@@ -68,6 +82,25 @@ COMMANDS
       or missing extensions are replaced with the chosen format's.
       --start defaults to 0, --end to the timeline end, --sample-rate to
       44100. Missing project is NOT_FOUND; render/write/ffmpeg errors are IO.
+
+  score check --input <PATH> [--lenient]
+      Parse a ScoreScript v2 file and print its summary: bpm, key, ppq,
+      time signature, bars, total ticks, parts, note count and warnings.
+      Parse errors are VALIDATION (details.errors); read errors are IO.
+      --lenient suppresses overlap errors.
+
+  score apply --input <PATH> --track <SEL> --scene <SEL>
+              [--part NAME] [--lenient]
+      Replace a scene's notes with one ScoreScript part's sounding notes
+      (beats, tie-merged, articulation gates applied) at the project bpm.
+      Without --part a single-part score is used automatically; a multi-part
+      score without --part is VALIDATION listing the available parts, and an
+      unknown --part is NOT_FOUND. Project %tempo/%cc/%pitchbend/mix are
+      ignored.
+
+  score render --input <PATH> --output <PATH> [--lenient] [--velocity N]
+      Write a type-1 MIDI file from the score. --velocity is 0..=127
+      (default 96). Parse errors are VALIDATION; write errors are IO.
 
 SELECTORS
   <SEL> is one of:

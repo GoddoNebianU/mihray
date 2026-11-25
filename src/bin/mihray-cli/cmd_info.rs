@@ -25,7 +25,9 @@ pub fn run(invocation: &Invocation) -> Result<Value, CliError> {
                 .scenes
                 .iter()
                 .enumerate()
-                .map(|(scene_index, scene)| scene_info(&project_path, scene_index, scene))
+                .map(|(scene_index, scene)| {
+                    scene_info(&project_path, scene_index, scene, project.bpm)
+                })
                 .collect();
             json!({
                 "index": index,
@@ -33,6 +35,8 @@ pub fn run(invocation: &Invocation) -> Result<Value, CliError> {
                 "program": track.program,
                 "volume": project_io::f32_json(track.volume),
                 "muted": track.muted,
+                "solo": track.solo,
+                "channel": track.effective_channel(index),
                 "scenes": scenes,
             })
         })
@@ -45,14 +49,26 @@ pub fn run(invocation: &Invocation) -> Result<Value, CliError> {
         "path": absolute.display().to_string(),
         "soundfont": project.soundfont,
         "loop": project.loop_playback,
+        "bpm": project.bpm,
+        "key": project.key,
         "tracks": tracks,
     }))
 }
 
-fn scene_info(project_path: &Path, scene_index: usize, scene: &Scene) -> Value {
+fn scene_info(project_path: &Path, scene_index: usize, scene: &Scene, bpm: f64) -> Value {
     let path = project::resolve(project_path, &scene.file);
+    let bpm = if bpm.is_finite() && bpm > 0.0 {
+        bpm
+    } else {
+        project::DEFAULT_BPM
+    };
     let (file_exists, note_count, duration, file_error) = match midi::parse_file(&path) {
-        Ok(parsed) => (true, parsed.notes.len(), parsed.duration, None),
+        Ok(parsed) => (
+            true,
+            parsed.notes.len(),
+            parsed.duration_beats * 60.0 / bpm,
+            None,
+        ),
         Err(error) => {
             if path.exists() {
                 (true, 0, 0.0, Some(error))

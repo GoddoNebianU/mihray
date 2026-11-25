@@ -1,0 +1,56 @@
+{
+  "fixtures": [
+    {
+      "bars": 4,
+      "mode": "strict",
+      "notes": 28,
+      "output": "features.v2.json",
+      "parts": 3,
+      "source": "tests/fixtures/score/inputs/features.v2.txt",
+      "sourceSha256": "ff9d70dd9f7d42bd6494756d31b9fc01d9c96e257452f6e2f56976878a4f553d",
+      "totalTicks": 5280
+    },
+    {
+      "bars": 1,
+      "mode": "lenient",
+      "notes": 2,
+      "output": "lenient_overlap.json",
+      "parts": 2,
+      "source": "tests/fixtures/score/errors/overlap-strict.v2.txt",
+      "sourceSha256": "ee7d912cc948220742f389c725aff6526b7c84c4f6436553be06c711fd70203b",
+      "totalTicks": 1920
+    },
+    {
+      "bars": 56,
+      "mode": "strict",
+      "notes": 867,
+      "output": "lydian_flute.v2.json",
+      "parts": 4,
+      "source": "scores/examples/lydian_flute.v2.txt",
+      "sourceSha256": "cc6a30304c5ccafcaa619ba49e0a1f2b608a5cd73e22044eb0f8c20ae3e40ed1",
+      "totalTicks": 107520
+    },
+    {
+      "bars": 64,
+      "mode": "strict",
+      "notes": 1380,
+      "output": "lydian_piano.v2.json",
+      "parts": 11,
+      "source": "scores/examples/lydian_piano.v2.txt",
+      "sourceSha256": "aa45a615ba78d031c28b3b9820c2eaeb9fa1340fcb35012098b4564b81713206",
+      "totalTicks": 122880
+    },
+    {
+      "bars": 4,
+      "mode": "strict",
+      "notes": 46,
+      "output": "s1_happy.v2.json",
+      "parts": 3,
+      "source": "tests/fixtures/score/inputs/s1_happy.v2.txt",
+      "sourceSha256": "9a0a2091d841d53a1b76f2804a4bc5da8c5e50e1e501fdeb100bfca5aff77d32",
+      "totalTicks": 7680
+    }
+  ],
+  "generator": "sheet-writer tools/export_score_json.py (reference; not shipped)",
+  "schemaVersion": 1
+}

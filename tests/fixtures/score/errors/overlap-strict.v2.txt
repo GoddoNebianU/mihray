@@ -1,0 +1,7 @@
+%score bpm=120 humanize=0,0
+%part a program=violin channel=1
+%part b program=violin channel=1
+%notes a
+C4:2 r:2 |
+%notes b
+r:1 C4:1 r:2 |

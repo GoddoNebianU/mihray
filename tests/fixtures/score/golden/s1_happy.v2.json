@@ -1,0 +1,2358 @@
+{
+  "generator": "tools/export_score_json.py",
+  "ppq": 480,
+  "resolvedMode": "written",
+  "resolvedNotes": [
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 480,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 480,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 69,
+      "pos": {
+        "col": 1,
+        "line": 8
+      },
+      "soundingTicks": 480,
+      "source": "A4:1",
+      "start": {
+        "d": 1,
+        "n": 0
+      },
+      "startTick": 0,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 960,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 960,
+      "part": "bass",
+      "partIndex": 1,
+      "pitch": 45,
+      "pos": {
+        "col": 1,
+        "line": 13
+      },
+      "soundingTicks": 960,
+      "source": "A2:2",
+      "start": {
+        "d": 1,
+        "n": 0
+      },
+      "startTick": 0,
+      "tied": false,
+      "velocity": 48
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 480,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 480,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 36,
+      "pos": {
+        "col": 1,
+        "line": 15
+      },
+      "soundingTicks": 480,
+      "source": "kick:1",
+      "start": {
+        "d": 1,
+        "n": 0
+      },
+      "startTick": 0,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 960,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 960,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 72,
+      "pos": {
+        "col": 6,
+        "line": 8
+      },
+      "soundingTicks": 480,
+      "source": "C5:1",
+      "start": {
+        "d": 1,
+        "n": 1
+      },
+      "startTick": 480,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 960,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 960,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 42,
+      "pos": {
+        "col": 8,
+        "line": 15
+      },
+      "soundingTicks": 480,
+      "source": "closed_hat:1",
+      "start": {
+        "d": 1,
+        "n": 1
+      },
+      "startTick": 480,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 1440,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 1440,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 76,
+      "pos": {
+        "col": 11,
+        "line": 8
+      },
+      "soundingTicks": 480,
+      "source": "E5:1",
+      "start": {
+        "d": 1,
+        "n": 2
+      },
+      "startTick": 960,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 1920,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 1920,
+      "part": "bass",
+      "partIndex": 1,
+      "pitch": 52,
+      "pos": {
+        "col": 6,
+        "line": 13
+      },
+      "soundingTicks": 960,
+      "source": "E3:2",
+      "start": {
+        "d": 1,
+        "n": 2
+      },
+      "startTick": 960,
+      "tied": false,
+      "velocity": 48
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 1440,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 1440,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 38,
+      "pos": {
+        "col": 21,
+        "line": 15
+      },
+      "soundingTicks": 480,
+      "source": "snare:1",
+      "start": {
+        "d": 1,
+        "n": 2
+      },
+      "startTick": 960,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 1920,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 1920,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 69,
+      "pos": {
+        "col": 16,
+        "line": 8
+      },
+      "soundingTicks": 480,
+      "source": "[A4,C5,E5]:1",
+      "start": {
+        "d": 1,
+        "n": 3
+      },
+      "startTick": 1440,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 1920,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 1920,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 72,
+      "pos": {
+        "col": 16,
+        "line": 8
+      },
+      "soundingTicks": 480,
+      "source": "[A4,C5,E5]:1",
+      "start": {
+        "d": 1,
+        "n": 3
+      },
+      "startTick": 1440,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 1920,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 1920,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 76,
+      "pos": {
+        "col": 16,
+        "line": 8
+      },
+      "soundingTicks": 480,
+      "source": "[A4,C5,E5]:1",
+      "start": {
+        "d": 1,
+        "n": 3
+      },
+      "startTick": 1440,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 1920,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 1920,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 42,
+      "pos": {
+        "col": 29,
+        "line": 15
+      },
+      "soundingTicks": 480,
+      "source": "closed_hat:1",
+      "start": {
+        "d": 1,
+        "n": 3
+      },
+      "startTick": 1440,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 2880,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 2880,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 65,
+      "pos": {
+        "col": 1,
+        "line": 9
+      },
+      "soundingTicks": 960,
+      "source": "F4:2",
+      "start": {
+        "d": 1,
+        "n": 4
+      },
+      "startTick": 1920,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 2880,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 2880,
+      "part": "bass",
+      "partIndex": 1,
+      "pitch": 41,
+      "pos": {
+        "col": 13,
+        "line": 13
+      },
+      "soundingTicks": 960,
+      "source": "F2:2",
+      "start": {
+        "d": 1,
+        "n": 4
+      },
+      "startTick": 1920,
+      "tied": false,
+      "velocity": 48
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 2400,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 2400,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 36,
+      "pos": {
+        "col": 1,
+        "line": 16
+      },
+      "soundingTicks": 480,
+      "source": "kick:1",
+      "start": {
+        "d": 1,
+        "n": 4
+      },
+      "startTick": 1920,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 2880,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 2880,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 42,
+      "pos": {
+        "col": 8,
+        "line": 16
+      },
+      "soundingTicks": 480,
+      "source": "closed_hat:1",
+      "start": {
+        "d": 1,
+        "n": 5
+      },
+      "startTick": 2400,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 3840,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 3840,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 65,
+      "pos": {
+        "col": 6,
+        "line": 9
+      },
+      "soundingTicks": 960,
+      "source": "[F4,A4,C5]:2",
+      "start": {
+        "d": 1,
+        "n": 6
+      },
+      "startTick": 2880,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 3840,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 3840,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 69,
+      "pos": {
+        "col": 6,
+        "line": 9
+      },
+      "soundingTicks": 960,
+      "source": "[F4,A4,C5]:2",
+      "start": {
+        "d": 1,
+        "n": 6
+      },
+      "startTick": 2880,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 3840,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 3840,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 72,
+      "pos": {
+        "col": 6,
+        "line": 9
+      },
+      "soundingTicks": 960,
+      "source": "[F4,A4,C5]:2",
+      "start": {
+        "d": 1,
+        "n": 6
+      },
+      "startTick": 2880,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 3840,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 3840,
+      "part": "bass",
+      "partIndex": 1,
+      "pitch": 48,
+      "pos": {
+        "col": 18,
+        "line": 13
+      },
+      "soundingTicks": 960,
+      "source": "C3:2",
+      "start": {
+        "d": 1,
+        "n": 6
+      },
+      "startTick": 2880,
+      "tied": false,
+      "velocity": 48
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 3360,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 3360,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 38,
+      "pos": {
+        "col": 21,
+        "line": 16
+      },
+      "soundingTicks": 480,
+      "source": "snare:1",
+      "start": {
+        "d": 1,
+        "n": 6
+      },
+      "startTick": 2880,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 3840,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 3840,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 42,
+      "pos": {
+        "col": 29,
+        "line": 16
+      },
+      "soundingTicks": 480,
+      "source": "closed_hat:1",
+      "start": {
+        "d": 1,
+        "n": 7
+      },
+      "startTick": 3360,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 4320,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 4320,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 60,
+      "pos": {
+        "col": 1,
+        "line": 10
+      },
+      "soundingTicks": 480,
+      "source": "C4:1",
+      "start": {
+        "d": 1,
+        "n": 8
+      },
+      "startTick": 3840,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 4800,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 4800,
+      "part": "bass",
+      "partIndex": 1,
+      "pitch": 36,
+      "pos": {
+        "col": 25,
+        "line": 13
+      },
+      "soundingTicks": 960,
+      "source": "C2:2",
+      "start": {
+        "d": 1,
+        "n": 8
+      },
+      "startTick": 3840,
+      "tied": false,
+      "velocity": 48
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 4320,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 4320,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 36,
+      "pos": {
+        "col": 1,
+        "line": 17
+      },
+      "soundingTicks": 480,
+      "source": "kick:1",
+      "start": {
+        "d": 1,
+        "n": 8
+      },
+      "startTick": 3840,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 4800,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 4800,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 64,
+      "pos": {
+        "col": 6,
+        "line": 10
+      },
+      "soundingTicks": 480,
+      "source": "E4:1",
+      "start": {
+        "d": 1,
+        "n": 9
+      },
+      "startTick": 4320,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 4800,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 4800,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 42,
+      "pos": {
+        "col": 8,
+        "line": 17
+      },
+      "soundingTicks": 480,
+      "source": "closed_hat:1",
+      "start": {
+        "d": 1,
+        "n": 9
+      },
+      "startTick": 4320,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 5280,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 5280,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 67,
+      "pos": {
+        "col": 11,
+        "line": 10
+      },
+      "soundingTicks": 480,
+      "source": "G4:1",
+      "start": {
+        "d": 1,
+        "n": 10
+      },
+      "startTick": 4800,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 5760,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 5760,
+      "part": "bass",
+      "partIndex": 1,
+      "pitch": 43,
+      "pos": {
+        "col": 30,
+        "line": 13
+      },
+      "soundingTicks": 960,
+      "source": "G2:2",
+      "start": {
+        "d": 1,
+        "n": 10
+      },
+      "startTick": 4800,
+      "tied": false,
+      "velocity": 48
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 5280,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 5280,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 38,
+      "pos": {
+        "col": 21,
+        "line": 17
+      },
+      "soundingTicks": 480,
+      "source": "snare:1",
+      "start": {
+        "d": 1,
+        "n": 10
+      },
+      "startTick": 4800,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 5760,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 5760,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 60,
+      "pos": {
+        "col": 16,
+        "line": 10
+      },
+      "soundingTicks": 480,
+      "source": "[C4,E4,G4]:1",
+      "start": {
+        "d": 1,
+        "n": 11
+      },
+      "startTick": 5280,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 5760,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 5760,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 64,
+      "pos": {
+        "col": 16,
+        "line": 10
+      },
+      "soundingTicks": 480,
+      "source": "[C4,E4,G4]:1",
+      "start": {
+        "d": 1,
+        "n": 11
+      },
+      "startTick": 5280,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 5760,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 5760,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 67,
+      "pos": {
+        "col": 16,
+        "line": 10
+      },
+      "soundingTicks": 480,
+      "source": "[C4,E4,G4]:1",
+      "start": {
+        "d": 1,
+        "n": 11
+      },
+      "startTick": 5280,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 5760,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 5760,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 42,
+      "pos": {
+        "col": 29,
+        "line": 17
+      },
+      "soundingTicks": 480,
+      "source": "closed_hat:1",
+      "start": {
+        "d": 1,
+        "n": 11
+      },
+      "startTick": 5280,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 6240,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 6240,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 67,
+      "pos": {
+        "col": 1,
+        "line": 11
+      },
+      "soundingTicks": 480,
+      "source": "G4:1",
+      "start": {
+        "d": 1,
+        "n": 12
+      },
+      "startTick": 5760,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 6720,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 6720,
+      "part": "bass",
+      "partIndex": 1,
+      "pitch": 43,
+      "pos": {
+        "col": 37,
+        "line": 13
+      },
+      "soundingTicks": 960,
+      "source": "G2:2",
+      "start": {
+        "d": 1,
+        "n": 12
+      },
+      "startTick": 5760,
+      "tied": false,
+      "velocity": 48
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 6240,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 6240,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 36,
+      "pos": {
+        "col": 1,
+        "line": 18
+      },
+      "soundingTicks": 480,
+      "source": "kick:1",
+      "start": {
+        "d": 1,
+        "n": 12
+      },
+      "startTick": 5760,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 6720,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 6720,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 71,
+      "pos": {
+        "col": 6,
+        "line": 11
+      },
+      "soundingTicks": 480,
+      "source": "B4:1",
+      "start": {
+        "d": 1,
+        "n": 13
+      },
+      "startTick": 6240,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 6720,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 6720,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 42,
+      "pos": {
+        "col": 8,
+        "line": 18
+      },
+      "soundingTicks": 480,
+      "source": "closed_hat:1",
+      "start": {
+        "d": 1,
+        "n": 13
+      },
+      "startTick": 6240,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 7200,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 7200,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 74,
+      "pos": {
+        "col": 11,
+        "line": 11
+      },
+      "soundingTicks": 480,
+      "source": "D5:1",
+      "start": {
+        "d": 1,
+        "n": 14
+      },
+      "startTick": 6720,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 7680,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 7680,
+      "part": "bass",
+      "partIndex": 1,
+      "pitch": 50,
+      "pos": {
+        "col": 42,
+        "line": 13
+      },
+      "soundingTicks": 960,
+      "source": "D3:2",
+      "start": {
+        "d": 1,
+        "n": 14
+      },
+      "startTick": 6720,
+      "tied": false,
+      "velocity": 48
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 7200,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 7200,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 38,
+      "pos": {
+        "col": 21,
+        "line": 18
+      },
+      "soundingTicks": 480,
+      "source": "snare:1",
+      "start": {
+        "d": 1,
+        "n": 14
+      },
+      "startTick": 6720,
+      "tied": false,
+      "velocity": 64
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 7680,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 7680,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 67,
+      "pos": {
+        "col": 16,
+        "line": 11
+      },
+      "soundingTicks": 480,
+      "source": "[G4,B4,D5]:1",
+      "start": {
+        "d": 1,
+        "n": 15
+      },
+      "startTick": 7200,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 7680,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 7680,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 71,
+      "pos": {
+        "col": 16,
+        "line": 11
+      },
+      "soundingTicks": 480,
+      "source": "[G4,B4,D5]:1",
+      "start": {
+        "d": 1,
+        "n": 15
+      },
+      "startTick": 7200,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 7680,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 7680,
+      "part": "piano",
+      "partIndex": 0,
+      "pitch": 74,
+      "pos": {
+        "col": 16,
+        "line": 11
+      },
+      "soundingTicks": 480,
+      "source": "[G4,B4,D5]:1",
+      "start": {
+        "d": 1,
+        "n": 15
+      },
+      "startTick": 7200,
+      "tied": false,
+      "velocity": 80
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 7680,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 7680,
+      "part": "kit",
+      "partIndex": 2,
+      "pitch": 42,
+      "pos": {
+        "col": 29,
+        "line": 18
+      },
+      "soundingTicks": 480,
+      "source": "closed_hat:1",
+      "start": {
+        "d": 1,
+        "n": 15
+      },
+      "startTick": 7200,
+      "tied": false,
+      "velocity": 64
+    }
+  ],
+  "schemaVersion": 1,
+  "score": {
+    "bars": [
+      {
+        "denominator": 4,
+        "end": {
+          "d": 1,
+          "n": 4
+        },
+        "index": 0,
+        "numerator": 4,
+        "start": {
+          "d": 1,
+          "n": 0
+        }
+      },
+      {
+        "denominator": 4,
+        "end": {
+          "d": 1,
+          "n": 8
+        },
+        "index": 1,
+        "numerator": 4,
+        "start": {
+          "d": 1,
+          "n": 4
+        }
+      },
+      {
+        "denominator": 4,
+        "end": {
+          "d": 1,
+          "n": 12
+        },
+        "index": 2,
+        "numerator": 4,
+        "start": {
+          "d": 1,
+          "n": 8
+        }
+      },
+      {
+        "denominator": 4,
+        "end": {
+          "d": 1,
+          "n": 16
+        },
+        "index": 3,
+        "numerator": 4,
+        "start": {
+          "d": 1,
+          "n": 12
+        }
+      }
+    ],
+    "bpm": 120.0,
+    "humanizeTiming": {
+      "d": 1,
+      "n": 0
+    },
+    "humanizeVelocity": 0,
+    "key": "A",
+    "markers": [
+      {
+        "at": {
+          "d": 1,
+          "n": 0
+        },
+        "pos": {
+          "col": 9,
+          "line": 3
+        },
+        "text": "S1 intro"
+      }
+    ],
+    "noteCount": 46,
+    "parts": [
+      {
+        "ccEvents": [],
+        "channel": 1,
+        "clusters": [
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              69
+            ],
+            "pos": {
+              "col": 1,
+              "line": 8
+            },
+            "source": "A4:1",
+            "start": {
+              "d": 1,
+              "n": 0
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              72
+            ],
+            "pos": {
+              "col": 6,
+              "line": 8
+            },
+            "source": "C5:1",
+            "start": {
+              "d": 1,
+              "n": 1
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              76
+            ],
+            "pos": {
+              "col": 11,
+              "line": 8
+            },
+            "source": "E5:1",
+            "start": {
+              "d": 1,
+              "n": 2
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              69,
+              72,
+              76
+            ],
+            "pos": {
+              "col": 16,
+              "line": 8
+            },
+            "source": "[A4,C5,E5]:1",
+            "start": {
+              "d": 1,
+              "n": 3
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [
+              65
+            ],
+            "pos": {
+              "col": 1,
+              "line": 9
+            },
+            "source": "F4:2",
+            "start": {
+              "d": 1,
+              "n": 4
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [
+              65,
+              69,
+              72
+            ],
+            "pos": {
+              "col": 6,
+              "line": 9
+            },
+            "source": "[F4,A4,C5]:2",
+            "start": {
+              "d": 1,
+              "n": 6
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              60
+            ],
+            "pos": {
+              "col": 1,
+              "line": 10
+            },
+            "source": "C4:1",
+            "start": {
+              "d": 1,
+              "n": 8
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              64
+            ],
+            "pos": {
+              "col": 6,
+              "line": 10
+            },
+            "source": "E4:1",
+            "start": {
+              "d": 1,
+              "n": 9
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              67
+            ],
+            "pos": {
+              "col": 11,
+              "line": 10
+            },
+            "source": "G4:1",
+            "start": {
+              "d": 1,
+              "n": 10
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              60,
+              64,
+              67
+            ],
+            "pos": {
+              "col": 16,
+              "line": 10
+            },
+            "source": "[C4,E4,G4]:1",
+            "start": {
+              "d": 1,
+              "n": 11
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              67
+            ],
+            "pos": {
+              "col": 1,
+              "line": 11
+            },
+            "source": "G4:1",
+            "start": {
+              "d": 1,
+              "n": 12
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              71
+            ],
+            "pos": {
+              "col": 6,
+              "line": 11
+            },
+            "source": "B4:1",
+            "start": {
+              "d": 1,
+              "n": 13
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              74
+            ],
+            "pos": {
+              "col": 11,
+              "line": 11
+            },
+            "source": "D5:1",
+            "start": {
+              "d": 1,
+              "n": 14
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              67,
+              71,
+              74
+            ],
+            "pos": {
+              "col": 16,
+              "line": 11
+            },
+            "source": "[G4,B4,D5]:1",
+            "start": {
+              "d": 1,
+              "n": 15
+            },
+            "tie": false,
+            "velocity": null
+          }
+        ],
+        "defaultVelocity": 80,
+        "isDrums": false,
+        "midiChannel": 0,
+        "name": "piano",
+        "pan": 51,
+        "pitchbends": [],
+        "pos": {
+          "col": 1,
+          "line": 4
+        },
+        "program": 0,
+        "reverb": 25,
+        "volume": 102
+      },
+      {
+        "ccEvents": [],
+        "channel": 2,
+        "clusters": [
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [
+              45
+            ],
+            "pos": {
+              "col": 1,
+              "line": 13
+            },
+            "source": "A2:2",
+            "start": {
+              "d": 1,
+              "n": 0
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [
+              52
+            ],
+            "pos": {
+              "col": 6,
+              "line": 13
+            },
+            "source": "E3:2",
+            "start": {
+              "d": 1,
+              "n": 2
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [
+              41
+            ],
+            "pos": {
+              "col": 13,
+              "line": 13
+            },
+            "source": "F2:2",
+            "start": {
+              "d": 1,
+              "n": 4
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [
+              48
+            ],
+            "pos": {
+              "col": 18,
+              "line": 13
+            },
+            "source": "C3:2",
+            "start": {
+              "d": 1,
+              "n": 6
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [
+              36
+            ],
+            "pos": {
+              "col": 25,
+              "line": 13
+            },
+            "source": "C2:2",
+            "start": {
+              "d": 1,
+              "n": 8
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [
+              43
+            ],
+            "pos": {
+              "col": 30,
+              "line": 13
+            },
+            "source": "G2:2",
+            "start": {
+              "d": 1,
+              "n": 10
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [
+              43
+            ],
+            "pos": {
+              "col": 37,
+              "line": 13
+            },
+            "source": "G2:2",
+            "start": {
+              "d": 1,
+              "n": 12
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [
+              50
+            ],
+            "pos": {
+              "col": 42,
+              "line": 13
+            },
+            "source": "D3:2",
+            "start": {
+              "d": 1,
+              "n": 14
+            },
+            "tie": false,
+            "velocity": null
+          }
+        ],
+        "defaultVelocity": 48,
+        "isDrums": false,
+        "midiChannel": 1,
+        "name": "bass",
+        "pan": null,
+        "pitchbends": [],
+        "pos": {
+          "col": 1,
+          "line": 5
+        },
+        "program": 33,
+        "reverb": null,
+        "volume": null
+      },
+      {
+        "ccEvents": [],
+        "channel": 10,
+        "clusters": [
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              36
+            ],
+            "pos": {
+              "col": 1,
+              "line": 15
+            },
+            "source": "kick:1",
+            "start": {
+              "d": 1,
+              "n": 0
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              42
+            ],
+            "pos": {
+              "col": 8,
+              "line": 15
+            },
+            "source": "closed_hat:1",
+            "start": {
+              "d": 1,
+              "n": 1
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              38
+            ],
+            "pos": {
+              "col": 21,
+              "line": 15
+            },
+            "source": "snare:1",
+            "start": {
+              "d": 1,
+              "n": 2
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              42
+            ],
+            "pos": {
+              "col": 29,
+              "line": 15
+            },
+            "source": "closed_hat:1",
+            "start": {
+              "d": 1,
+              "n": 3
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              36
+            ],
+            "pos": {
+              "col": 1,
+              "line": 16
+            },
+            "source": "kick:1",
+            "start": {
+              "d": 1,
+              "n": 4
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              42
+            ],
+            "pos": {
+              "col": 8,
+              "line": 16
+            },
+            "source": "closed_hat:1",
+            "start": {
+              "d": 1,
+              "n": 5
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              38
+            ],
+            "pos": {
+              "col": 21,
+              "line": 16
+            },
+            "source": "snare:1",
+            "start": {
+              "d": 1,
+              "n": 6
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              42
+            ],
+            "pos": {
+              "col": 29,
+              "line": 16
+            },
+            "source": "closed_hat:1",
+            "start": {
+              "d": 1,
+              "n": 7
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              36
+            ],
+            "pos": {
+              "col": 1,
+              "line": 17
+            },
+            "source": "kick:1",
+            "start": {
+              "d": 1,
+              "n": 8
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              42
+            ],
+            "pos": {
+              "col": 8,
+              "line": 17
+            },
+            "source": "closed_hat:1",
+            "start": {
+              "d": 1,
+              "n": 9
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              38
+            ],
+            "pos": {
+              "col": 21,
+              "line": 17
+            },
+            "source": "snare:1",
+            "start": {
+              "d": 1,
+              "n": 10
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              42
+            ],
+            "pos": {
+              "col": 29,
+              "line": 17
+            },
+            "source": "closed_hat:1",
+            "start": {
+              "d": 1,
+              "n": 11
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              36
+            ],
+            "pos": {
+              "col": 1,
+              "line": 18
+            },
+            "source": "kick:1",
+            "start": {
+              "d": 1,
+              "n": 12
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              42
+            ],
+            "pos": {
+              "col": 8,
+              "line": 18
+            },
+            "source": "closed_hat:1",
+            "start": {
+              "d": 1,
+              "n": 13
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              38
+            ],
+            "pos": {
+              "col": 21,
+              "line": 18
+            },
+            "source": "snare:1",
+            "start": {
+              "d": 1,
+              "n": 14
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              42
+            ],
+            "pos": {
+              "col": 29,
+              "line": 18
+            },
+            "source": "closed_hat:1",
+            "start": {
+              "d": 1,
+              "n": 15
+            },
+            "tie": false,
+            "velocity": null
+          }
+        ],
+        "defaultVelocity": 64,
+        "isDrums": true,
+        "midiChannel": 9,
+        "name": "kit",
+        "pan": null,
+        "pitchbends": [],
+        "pos": {
+          "col": 1,
+          "line": 6
+        },
+        "program": null,
+        "reverb": null,
+        "volume": null
+      }
+    ],
+    "pickup": {
+      "d": 1,
+      "n": 0
+    },
+    "ppq": 480,
+    "seed": 1,
+    "tempo": [
+      {
+        "at": {
+          "d": 1,
+          "n": 8
+        },
+        "bpm": 140.0,
+        "pos": {
+          "col": 8,
+          "line": 2
+        }
+      }
+    ],
+    "timeSignature": [
+      4,
+      4
+    ],
+    "timesig": [],
+    "totalTicks": 7680,
+    "warnings": []
+  },
+  "source": "tests/score/fixtures/s1_happy.v2.txt",
+  "sourceSha256": "9a0a2091d841d53a1b76f2804a4bc5da8c5e50e1e501fdeb100bfca5aff77d32"
+}

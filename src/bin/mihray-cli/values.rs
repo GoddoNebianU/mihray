@@ -33,26 +33,46 @@ pub fn validate_requirements(command: Command, opts: &Opts) -> Result<(), CliErr
                 ));
             }
         }
+        Command::SceneDelete => {
+            opts.require("track")?;
+            opts.require("scene")?;
+        }
         Command::TrackSet => {
             opts.require("track")?;
             if !opts.has("name")
                 && !opts.has("program")
                 && !opts.has("volume")
                 && !opts.has("muted")
+                && !opts.has("solo")
             {
                 return Err(CliError::usage(
-                    "track set requires at least one of --name, --program, --volume, --muted",
+                    "track set requires at least one of --name, --program, --volume, --muted, --solo",
                 ));
             }
         }
+        Command::TrackDelete => {
+            opts.require("track")?;
+        }
         Command::ProjectSet => {
-            if !opts.has("loop") && !opts.has("soundfont") {
+            if !opts.has("loop") && !opts.has("soundfont") && !opts.has("bpm") && !opts.has("key") {
                 return Err(CliError::usage(
-                    "project set requires at least one of --loop, --soundfont",
+                    "project set requires at least one of --loop, --soundfont, --bpm, --key",
                 ));
             }
         }
         Command::Export => {
+            opts.require("output")?;
+        }
+        Command::ScoreCheck => {
+            opts.require("input")?;
+        }
+        Command::ScoreApply => {
+            opts.require("input")?;
+            opts.require("track")?;
+            opts.require("scene")?;
+        }
+        Command::ScoreRender => {
+            opts.require("input")?;
             opts.require("output")?;
         }
         Command::Info | Command::Schema | Command::TrackAdd => {}

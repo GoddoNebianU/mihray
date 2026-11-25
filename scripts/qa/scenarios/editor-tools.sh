@@ -20,7 +20,7 @@ $SHOT "$OUTDIR/01-editor.png" "$OUTDIR/state.env"
 python3 "$QA_DIR/notes_assert.py" count "$OUTDIR/cli/before.json" 3
 
 # Move the C4 note up two semitones (vertical drag changes pitch).
-python3 "$QA_DIR/xin.py" drag 408 580 408 548
+python3 "$QA_DIR/xin.py" drag 405 374 405 346
 sleep 0.5
 $SHOT "$OUTDIR/02-pitch.png" "$OUTDIR/state.env"
 "$CLI" --project "$PROJECT" notes get --track 0 --scene 0 >"$OUTDIR/cli/pitch.json"
@@ -33,7 +33,7 @@ sleep 0.5
 python3 "$QA_DIR/notes_assert.py" contains "$OUTDIR/cli/pitch-undo.json" 60 0
 
 # Drag the right edge to make the C4 note two beats long.
-python3 "$QA_DIR/xin.py" drag 440 580 510 580
+python3 "$QA_DIR/xin.py" drag 438 374 508 374
 sleep 0.5
 $SHOT "$OUTDIR/03-resize.png" "$OUTDIR/state.env"
 "$CLI" --project "$PROJECT" notes get --track 0 --scene 0 >"$OUTDIR/cli/resize.json"
@@ -57,7 +57,7 @@ print("resize undo length ~1.0 -> PASS")
 PY
 
 # Right-click deletes the E4 note; Ctrl+Z brings it back.
-python3 "$QA_DIR/xin.py" rclick 478 516
+python3 "$QA_DIR/xin.py" rclick 475 318
 sleep 0.5
 $SHOT "$OUTDIR/04-delete.png" "$OUTDIR/state.env"
 "$CLI" --project "$PROJECT" notes get --track 0 --scene 0 >"$OUTDIR/cli/delete.json"

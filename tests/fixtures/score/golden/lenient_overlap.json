@@ -1,0 +1,251 @@
+{
+  "errors": [],
+  "generator": "tools/export_score_json.py",
+  "mode": "lenient",
+  "ppq": 480,
+  "resolvedMode": "written",
+  "resolvedNotes": [
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 2
+      },
+      "endTick": 480,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 960,
+      "part": "a",
+      "partIndex": 0,
+      "pitch": 60,
+      "pos": {
+        "col": 1,
+        "line": 5
+      },
+      "soundingTicks": 480,
+      "source": "C4:2",
+      "start": {
+        "d": 1,
+        "n": 0
+      },
+      "startTick": 0,
+      "tied": false,
+      "velocity": 96
+    },
+    {
+      "articulation": "none",
+      "duration": {
+        "d": 1,
+        "n": 1
+      },
+      "endTick": 960,
+      "gate": {
+        "d": 1,
+        "n": 1
+      },
+      "memberCount": 1,
+      "musicalEndTick": 960,
+      "part": "b",
+      "partIndex": 1,
+      "pitch": 60,
+      "pos": {
+        "col": 5,
+        "line": 7
+      },
+      "soundingTicks": 480,
+      "source": "C4:1",
+      "start": {
+        "d": 1,
+        "n": 1
+      },
+      "startTick": 480,
+      "tied": false,
+      "velocity": 96
+    }
+  ],
+  "schemaVersion": 1,
+  "score": {
+    "bars": [
+      {
+        "denominator": 4,
+        "end": {
+          "d": 1,
+          "n": 4
+        },
+        "index": 0,
+        "numerator": 4,
+        "start": {
+          "d": 1,
+          "n": 0
+        }
+      }
+    ],
+    "bpm": 120.0,
+    "humanizeTiming": {
+      "d": 1,
+      "n": 0
+    },
+    "humanizeVelocity": 0,
+    "key": null,
+    "markers": [],
+    "noteCount": 2,
+    "parts": [
+      {
+        "ccEvents": [],
+        "channel": 1,
+        "clusters": [
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [
+              60
+            ],
+            "pos": {
+              "col": 1,
+              "line": 5
+            },
+            "source": "C4:2",
+            "start": {
+              "d": 1,
+              "n": 0
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [],
+            "pos": {
+              "col": 6,
+              "line": 5
+            },
+            "source": "r:2",
+            "start": {
+              "d": 1,
+              "n": 2
+            },
+            "tie": false,
+            "velocity": null
+          }
+        ],
+        "defaultVelocity": null,
+        "isDrums": false,
+        "midiChannel": 0,
+        "name": "a",
+        "pan": null,
+        "pitchbends": [],
+        "pos": {
+          "col": 1,
+          "line": 2
+        },
+        "program": 40,
+        "reverb": null,
+        "volume": null
+      },
+      {
+        "ccEvents": [],
+        "channel": 1,
+        "clusters": [
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [],
+            "pos": {
+              "col": 1,
+              "line": 7
+            },
+            "source": "r:1",
+            "start": {
+              "d": 1,
+              "n": 0
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 1
+            },
+            "pitches": [
+              60
+            ],
+            "pos": {
+              "col": 5,
+              "line": 7
+            },
+            "source": "C4:1",
+            "start": {
+              "d": 1,
+              "n": 1
+            },
+            "tie": false,
+            "velocity": null
+          },
+          {
+            "articulation": "none",
+            "duration": {
+              "d": 1,
+              "n": 2
+            },
+            "pitches": [],
+            "pos": {
+              "col": 10,
+              "line": 7
+            },
+            "source": "r:2",
+            "start": {
+              "d": 1,
+              "n": 2
+            },
+            "tie": false,
+            "velocity": null
+          }
+        ],
+        "defaultVelocity": null,
+        "isDrums": false,
+        "midiChannel": 0,
+        "name": "b",
+        "pan": null,
+        "pitchbends": [],
+        "pos": {
+          "col": 1,
+          "line": 3
+        },
+        "program": 40,
+        "reverb": null,
+        "volume": null
+      }
+    ],
+    "pickup": {
+      "d": 1,
+      "n": 0
+    },
+    "ppq": 480,
+    "seed": 0,
+    "tempo": [],
+    "timeSignature": [
+      4,
+      4
+    ],
+    "timesig": [],
+    "totalTicks": 1920,
+    "warnings": []
+  },
+  "source": "tests/fixtures/errors/overlap-strict.v2.txt",
+  "sourceSha256": "ee7d912cc948220742f389c725aff6526b7c84c4f6436553be06c711fd70203b"
+}
