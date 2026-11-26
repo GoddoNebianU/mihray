@@ -25,7 +25,7 @@ mihray is a Rust/egui DAW with an FL Studio style arrangement model. A project h
 | `src/timeline.rs` | Legacy pure geometry helpers (rows, clip/thumbnail rectangles). The playlist now uses `src/ui/playlist_geometry.rs`; the old helpers are kept with tests for reference. |
 | `src/score/` | Rust ScoreScript v2 port: `fraction.rs`, `model.rs`, `pitch.rs`, `instruments.rs`, `parser/`, `compiler.rs`, `apply.rs`. |
 | `src/bin/mihray-cli/` | CLI implementation (`args.rs`, `selectors.rs`, `notes_io.rs`, `project_io.rs`, `cmd_channel.rs`, `cmd_pattern.rs`, `cmd_track.rs`, `cmd_clip.rs`, `cmd_notes.rs`, `cmd_info.rs`, `cmd_export.rs`, `cmd_score.rs`, `cmd_project.rs`, `cmd_schema.rs`, `help.rs`, `error.rs`). |
-| `scripts/qa/` | Private KWin/XWayland GUI QA harness and scenarios. Current UI scenarios are `redesign.sh`, `eraser.sh`, and `smoke.sh`; older `features`/`editor-*`/`agent-*` scenarios target a previous layout and are stale. |
+| `scripts/qa/` | Private KWin/XWayland GUI QA harness and scenarios. Current UI scenarios are listed under [QA harness](#qa-harness); older `features`/`editor-*`/`agent-*` scenarios target a previous layout and are stale. |
 | `tests/fixtures/score/golden/*.json` | Golden ScoreScript parity fixtures (`score` plus `resolvedNotes`), generated without humanize. |
 | `target/debug/mihray`, `target/debug/mihray-cli` | Built binaries. |
 | `tests/` | Test suite; do not modify it for composition work. |
@@ -75,7 +75,7 @@ Minimal `project.json` shape:
 - `channels[]` - instruments. `id` is a project-local id; `midi_channel` is the real 0..15 channel and must be unique; `program` is 0-based GM (0..127, or 0..=8 when `midi_channel` is 9, the GM drum channel); `volume` is 0..1; `pan` is -1..1; `muted`/`solo` are booleans; `articulation` is one of `sustain`, `staccato`, `spiccato`, `tenuto`, `marcato` (gate 1.0, 0.5, 0.3, 0.9, 0.7). A project holds at most 16 channels.
 - `patterns[]` - named multi-channel `.mid` files. `file` is relative to the project directory unless absolute. Multiple clips may share one pattern; a `.mid` file must not be referenced by two pattern entries.
 - `tracks[]` - playlist lanes. `linked_channel` is an optional channel `id` used for clip tint/organization; it does not reroute audio, because the notes carry their own MIDI channel. `muted`/`solo` mute the whole lane.
-- `clips[]` - `{ pattern, start, length, offset, muted }`. `start`, `length`, and `offset` are **beats**. `length: null` (CLI `auto`/omitted) plays from `offset` to the pattern's natural end. The audible window is clamped to the pattern's natural length; notes outside the window are not played. Clips may overlap on a lane and on the timeline.
+- `clips[]` - `{ pattern, start, length, offset, muted }`. `start`, `length`, and `offset` are **beats**. `length: null` (CLI `auto`/omitted) plays from `offset` to the pattern's natural end. An explicit `length` is authoritative and may extend past the last note; the extra span is silent, so an empty pattern's clip can be trimmed to any positive length. The audible window starts at `offset`; notes outside the window are not played. Clips may overlap on a lane and on the timeline.
 - Missing fields fall back to defaults: `version` 2, `soundfont` `/usr/share/soundfonts/FluidR3_GM.sf2`, `loop_playback` false, `bpm` 120, `key` `"C"`, empty `channels`/`patterns`/`tracks`; a new channel defaults to `program` 0, `volume` 0.8, `pan` 0.0, `muted`/`solo` false, `articulation` sustain; a new track defaults to `linked_channel` null and no clips.
 - On load, the project is normalized: `version` becomes 2; `bpm` must be finite and positive; an invalid `key` resets to `"C"`; channel/pattern/track ids are made unique per namespace; MIDI channels are made unique (a duplicate gets the smallest free slot); drum programs are clamped to 0..=8; volume is clamped to 0..1 and pan to -1..1; duplicate names get a ` 2`, ` 3`, ... suffix; clips pointing at missing patterns are dropped; clip `start`/`offset`/`length` are clamped to non-negative. More than 16 channels is a load error. Saves always write v2 atomically (temp file plus rename).
 
@@ -181,7 +181,7 @@ Command-specific details:
 - `channel delete` never unlinks a `.mid`; orphan notes remain readable by `notes get` and are counted by `info.orphan_notes`.
 - `pattern add --file PATH` creates an empty MIDI only when `PATH` does not exist; an existing file is left untouched and is not overwritten. It refuses a file already referenced by another pattern (`CONFLICT`).
 - `pattern set --file PATH` changes metadata only; it does not create the new file or move the old one. `pattern delete` cascades clips but keeps the `.mid`.
-- `clip add/set` `--start`, `--offset`, and numeric `--length` are **beats**. `length auto` (or omitting `--length` on add) means null length, which plays to the pattern's natural end.
+- `clip add/set` `--start`, `--offset`, and numeric `--length` are **beats**. `length auto` (or omitting `--length` on add) means null length, which plays to the pattern's natural end; a numeric `length` is authoritative and may exceed the pattern's note extent (the tail is silent, and an empty pattern's clip is resizable at any length).
 - `track delete` and `pattern delete` are metadata-only for files: they remove lanes/clips/pattern metadata and never unlink `.mid` files.
 - `notes set/add` write the project BPM into the pattern file (a file-tempo mismatch alone also triggers a rewrite); existing PPQ is preserved unless `--ppq` is given. `--ppq` must be an integer in 1..=32767. `--bpm` is not accepted (`USAGE`); tempo changes come from `project set --bpm`.
 - `notes get` and `info` are lock-free; mutations hold `.mihray.lock`.
@@ -412,15 +412,29 @@ Malformed MIDI is `IO`. `info` and `schema` need no existing project. `notes get
 
 - **Top menu bar:** `File` (`New Project…`, `Open Project…`, `Save As…`, `Project Settings…` with Key + SoundFont, `Export Audio…`, `Close Project`, `Quit`), `Edit` (`Undo`, `Redo`, `Select All`, `Delete`; Undo/Redo enabled whenever the project or note history has a step), `View` (`Playlist`, `Mixer`, `Zoom In`, `Zoom Out`, `Fit`), `Channel` (`Add Channel`, `Delete Selected Channel`, `Channel Properties…`), `Pattern` (`Add Pattern`, `Open in Piano Roll`, `Pattern Properties…`, `Delete Pattern`), `Track` (`Add Track`, `Add Clip to Selected Track`, `Delete Selected Track`). Export is in the File menu, not the transport.
 - **Transport:** Play/Pause, Stop, a position slider, position/duration/sample-rate readout, Loop checkbox, and a BPM drag value (20..=400). Space toggles play when a project is open and no text field has focus. The Edit menu Undo/Redo items are enabled whenever either the project or note history has a step, and they use the same dispatcher as the keyboard shortcuts.
-- **Tabs:** `播放列表` (playlist) and `Mixer`. When the piano roll is open, the tab row also shows `钢琴卷帘` and a `返回播放列表` button.
+- **Tabs:** `播放列表` (playlist) and `Mixer`; when the piano roll is open, a selected `钢琴卷帘` label joins them. Clicking `播放列表` or `Mixer` closes the piano roll and switches view; there is no separate back button.
 - **Status bar:** shows the project path, export status (`导出中…`, `已导出 <n>s`, or `导出失败`), and the current error in red.
-- **Left panel (project open):** Channel Rack plus Pattern Picker. A channel row shows its name (single-click selects, double-click renames), `Ch N`, the program label, Vol and Pan sliders, Mute/Solo, an articulation combo, and a gear button for Channel Properties. `+` adds a channel; `-` opens a delete confirmation (metadata only). The pattern list shows note count; single-click sets the playlist brush, double-click opens the piano roll, and the context menu offers open, properties, and delete. `+`/`-` add or delete patterns.
+- **Left panel (project open):** Channel Rack plus Pattern Picker. A channel row shows its name (single-click selects, double-click renames), `Ch N`, a program dropdown (GM program name for melodic channels, drum-kit name for `Ch 10`), Vol and Pan sliders, Mute/Solo, an articulation combo, and a gear button for Channel Properties. `+` adds a channel; `-` opens a delete confirmation (metadata only). The pattern list is the playlist brush library and shows note count; single-click selects the brush, double-click opens the piano roll, and the context menu offers open, properties, and delete. `+`/`-` add or delete patterns; deleting a pattern also removes the playlist clips that reference it.
 - **Playlist:** beat-based lanes with an adaptive ruler, clips drawn from pattern windows, and a playhead. `Ctrl+wheel` zooms around the pointer; plain wheel and shift+wheel pan; middle-drag pans both axes; horizontal and vertical scrollbars are always available. Drag a clip body to move it, drag an edge to trim it (`Alt` bypasses snapping), and use the context menu to open the pattern, edit clip properties, duplicate, or delete. Clicking an empty lane with a pattern selected places a clip there (snapped unless `Alt`). The gutter has per-lane Mute/Solo buttons; double-click opens Track Properties, and the context menu can delete the lane. Clicking the ruler seeks.
-- **Mixer:** one strip per channel with name, `Ch`, program label, Vol, Pan, Mute/Solo, an articulation combo, and a Channel Properties button. There is no per-clip volume; articulation is per channel. Lane mute/solo stays in the playlist gutter.
-- **Piano roll (opens a pattern):** toolbar shows the pattern name, Play from clip start, Close, Undo/Redo, BPM/PPQ/note count, tools (Draw, Paint, Select, Delete, Slice), an active-channel selector, an articulation combo for that channel, snap, horizontal and vertical zoom, a velocity lane toggle, and a ghosts toggle. Notes are colored by MIDI channel; notes outside the active channel are dimmed. Drawing, painting, moving, resizing, deleting, and the eraser only touch the active channel. A held right-click drag is a paint eraser: it deletes every active-channel note under the pointer and the whole hold is one undo step. Right-clicking empty space only clears the selection (no undo entry). Double-clicking a note opens note properties.
+- **Mixer:** one strip per channel with name, `Ch`, program dropdown, Vol, Pan, Mute/Solo, an articulation combo, and a Channel Properties button. There is no per-clip volume; articulation is per channel. Lane mute/solo stays in the playlist gutter.
+- **Piano roll (opens a pattern):** toolbar shows the pattern name, Play from clip start, Close, Undo/Redo, BPM/PPQ/note count, tools (Draw, Paint, Select, Delete, Slice), an active-channel selector, an articulation combo for that channel, snap, horizontal and vertical zoom, a velocity lane toggle, and a ghosts toggle. Notes are colored by MIDI channel; notes outside the active channel are dimmed. Drawing, painting, moving, resizing, deleting, and the eraser only touch the active channel. A held right-click drag is a paint eraser: it deletes every active-channel note under the pointer and the whole hold is one undo step. Right-clicking empty space only clears the selection (no undo entry). Double-clicking a note opens note properties. Holding the mouse on a keyboard key sustains that note until release (the key stays highlighted); drawing and pitch-drag previews remain one-shot.
 - **Undo/redo:** `Ctrl+Z` undoes, `Ctrl+Y` or `Ctrl+Shift+Z` redoes. Undo is app-wide: playlist clip move/trim/create/duplicate/delete, track add/delete/mute/solo, track/clip properties, channel and pattern add/delete/properties, channel strips (volume/pan/mute/solo/articulation/rename), project settings (BPM, loop, key, soundfont), and piano-roll note edits all produce undo steps. A shared monotonic sequence orders the piano-roll note history and the whole-`project.json` snapshot history, so `Ctrl+Z` always reverts the most recent action whichever surface caused it. Each stack keeps 100 in-memory steps. One continuous gesture is one step: a clip drag and a slider/BPM drag each commit on release, and a drag that returns to its start creates no step. Undo/redo is refused during an active clip drag, a piano-roll gesture, a note-properties window, or an open dialog. Pattern-add undo restores the pattern metadata but never deletes the `.mid` (matching pattern delete); pattern-delete undo restores its clips.
 - **Project lifecycle:** `New Project…`, `Open Project…`, `Save As…`, `Close Project`, and switching projects run inside the app with in-app path dialogs (there is no native file picker). `Save As` keeps relative pattern/soundfont paths working by absolutizing them when the project directory changes. `Quit` persists first. While no project is open, the watcher no-ops and the app never writes project or pattern files.
 - **Hot reload:** the watcher runs every 100 ms, reloads `project.json` and any changed pattern `.mid`, retargets an open piano roll when its pattern still exists, and keeps non-overlapping external project edits. If an edited pattern's `file` changes or the pattern is deleted, the editor closes instead of carrying history to a different file.
+
+## UI invariants (learned from user reports)
+
+These are binding rules for every GUI change. When the user reports a defect class, add the invariant here and a regression scenario; do not only patch the instance.
+
+- **Transient modal state is re-stored.** A dialog taken from `app.dialog` must be put back while it is still `Open`; only `Cancel`/`Confirm` clear it. An `Option::take()` without a re-store renders for one frame and looks like "the button does nothing". The backdrop cancels.
+- **Sub-rect painters must clip.** Anything painted into a sub-rect (ruler, clip body, lane, gutter) uses `Painter::with_clip_rect` or an intersected rect. Coordinate math is not a clip: a clip whose start scrolls left of the viewport must not paint over the track-list gutter, and ruler labels/ticks must not escape the ruler.
+- **A held input owns its note-off.** Press starts a sustained preview; release, window focus loss, editor close, or retarget stops it. One-shot previews (drawing, pitch drag) stay one-shot. Send the off before a re-press of the same key.
+- **Explicit clip length is authoritative.** `length: null` follows the pattern end; an explicit length is never clamped to the note extent (silent tail), including an empty pattern. Timeline, export, thumbnails, and `info.duration` follow the same rule.
+- **One control per destination.** Do not add a second button for something a tab/menu already does.
+- **Instruments are chosen by name.** Never expose raw GM program numbers as the primary control; channel 9 lists the drum kits 0..=8.
+- **Verify the widget across frames.** A control that appears but vanishes (modal flash) or paints outside its region is a defect even if a unit test passes.
+- **Every interactive control gets a QA scenario.** The scenario must exercise the control and assert persisted state (`project.json`/MIDI) plus a screenshot, not only that the window rendered.
+- **Real GUI verification is mandatory.** Unit tests are the floor; the nested-KWin harness screenshot/pixel/JSON assertions are the ceiling.
 
 ## QA harness
 
@@ -430,12 +444,24 @@ The GUI QA harness runs in a private nested KWin Wayland/XWayland session and ne
 - `eraser.sh` - held right-click paint eraser over stacked notes, verified through `notes get`, then one `Ctrl+Z` restoring the whole hold.
 - `smoke.sh` - idle UI, Play via XTEST, playing UI.
 - `lifecycle.sh` - File -> Close (welcome state), Open (reopens the fixture), New (creates a fresh empty v2 project).
+- `playlist-scroll.sh` - zoom + horizontal scroll; the gutter crop must stay pixel-identical (clip bodies are lane-clipped, ruler stays inside the ruler).
+- `clip-length.sh` - an empty pattern's clip right-edge drag persists the new explicit length.
+- `key-hold.sh` - mouse-hold on a piano key keeps it highlighted until release.
+- `pattern-delete.sh` - the delete confirmation persists across frames, 确定 removes the pattern and its clips, 取消/backdrop does not mutate; `+` adds a library pattern without a clip.
+- `tabs.sh` - the piano-roll tab row has no duplicate back button; the 播放列表 tab returns and closes the roll.
+- `program-select.sh` - the channel program dropdown lists names and persists the chosen program.
 
 ```bash
 bash scripts/qa/run.sh redesign
 bash scripts/qa/run.sh eraser
 bash scripts/qa/run.sh smoke
 bash scripts/qa/run.sh lifecycle
+bash scripts/qa/run.sh playlist-scroll
+bash scripts/qa/run.sh clip-length
+bash scripts/qa/run.sh key-hold
+bash scripts/qa/run.sh pattern-delete
+bash scripts/qa/run.sh tabs
+bash scripts/qa/run.sh program-select
 ```
 
 On machines where PipeWire/Pulse stream creation hangs, force a silent ALSA null sink:
@@ -454,7 +480,7 @@ The older `features`, `editor-smoke`, `editor-tools`, and `agent-*` scenarios ta
 - **16 channels, unique MIDI channels:** a project holds at most 16 channels; each `midi_channel` is unique and stable unless you explicitly change it with `channel set --midi-channel`. Changing a channel rewrites notes on the old channel across every pattern and reports `rewritten_notes`.
 - **Drum channel:** the drum program restriction applies when a channel's `midi_channel` is 9 (GM channel 10). Its `program` must be 0..=8. Drum status is the MIDI channel, not the channel index.
 - **Clips may overlap:** both on one lane and across lanes. Multiple clips may share a pattern, and each placed clip plays its own window. There is no automatic conflict resolution.
-- **Clip windows are clamped:** a clip never plays past the pattern's natural length. `length auto`/null plays from `offset` to the end; an `offset` at or past the natural length plays nothing. Notes/CC outside the window are skipped.
+- **Clip length is authoritative:** `length auto`/null plays from `offset` to the pattern's natural end; an explicit `length` may extend past the last note (silent tail) and is never clamped, so an empty pattern's clip can be trimmed to any positive length. An `offset` at or past the natural length plays nothing. Notes/CC outside the window are skipped; `info.duration` and export include explicit silent tails.
 - **Orphan notes are real:** `channel delete` and `pattern delete` keep `.mid` files. Notes whose channel no longer has a channel entry remain readable by `notes get` and are counted by `info.orphan_notes`, but they do not play. `pattern delete` removes clips but not the file.
 - **No per-scene volume (legacy term):** the old scene model is gone; there is no scene-level or per-clip mixer. Use per-channel `volume`/`pan`/`mute`/`solo`; articulation is per channel. Lane mute/solo is separate and affects the whole lane.
 - **`linked_channel` is organizational:** it tints clips and links a lane to a channel in the UI. Audio routing follows each note's MIDI channel and that channel's settings, not `linked_channel`.

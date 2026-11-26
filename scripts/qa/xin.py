@@ -18,6 +18,7 @@ Commands:
   backend                        print xtest|fake|warp input backend
   move X Y
   click X Y | rclick X Y | mclick X Y | dclick X Y
+  hold X Y SECONDS               (press, wait, release)
   drag X1 Y1 X2 Y2 [--steps N]   (default 18)
   key KEYSYM                     e.g. Return, Escape, space
   hotkey MOD+MOD+KEYSYM          e.g. ctrl+s, ctrl+shift+p
@@ -287,6 +288,45 @@ def double_button(x, y, btn=1, hold=0.04, gap=0.06):
     xytest_button(btn, hold)
 
 
+def hold(x, y, seconds, btn=1):
+    xi, yi = int(round(x)), int(round(y))
+    if xtest_motion_works():
+        xtst.XTestFakeMotionEvent(dpy, screen, xi, yi, 0)
+        flush()
+        sync()
+        xtst.XTestFakeButtonEvent(dpy, btn, 1, 0)
+        flush()
+        sync()
+        time.sleep(seconds)
+        xtst.XTestFakeButtonEvent(dpy, btn, 0, 0)
+        flush()
+        sync()
+        time.sleep(0.05)
+        return
+    fake = open_fake()
+    if fake is not None:
+        try:
+            fake.move_abs(xi, yi)
+            time.sleep(0.05)
+            fake.button(LINUX_BUTTONS.get(btn, 272), 1)
+            time.sleep(seconds)
+            fake.button(LINUX_BUTTONS.get(btn, 272), 0)
+            time.sleep(0.05)
+            return
+        finally:
+            fake.close()
+    x11.XWarpPointer(dpy, 0, root, 0, 0, 0, 0, xi, yi)
+    flush()
+    xtst.XTestFakeButtonEvent(dpy, btn, 1, 0)
+    flush()
+    sync()
+    time.sleep(seconds)
+    xtst.XTestFakeButtonEvent(dpy, btn, 0, 0)
+    flush()
+    sync()
+    time.sleep(0.05)
+
+
 def drag(x1, y1, x2, y2, steps=18, button_id=1, settle=0.05):
     if xtest_motion_works():
         move(x1, y1)
@@ -475,6 +515,10 @@ def main():
         button(*parse_coords(a, local), btn=2)
     elif cmd == "dclick":
         double_button(*parse_coords(a, local), btn=1)
+    elif cmd == "hold":
+        if len(a) < 3:
+            raise SystemExit("hold needs X Y SECONDS")
+        hold(*parse_coords(a[:2], local), seconds=float(a[2]))
     elif cmd == "drag":
         if len(a) < 4:
             raise SystemExit("drag needs X1 Y1 X2 Y2")

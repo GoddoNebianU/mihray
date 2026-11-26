@@ -130,7 +130,8 @@ pub fn interact(
             } else {
                 color.gamma_multiply(0.5)
             };
-            painter.rect_filled(rect, 0.0, fill);
+            let body_painter = painter.with_clip_rect(lane);
+            body_painter.rect_filled(rect, 0.0, fill);
             if let Some(parsed) = app.patterns.get(&clip_row.clip.pattern) {
                 let note_color = if muted {
                     Color32::from_rgb(140, 143, 150)
@@ -145,10 +146,10 @@ pub fn interact(
                     clip_row.len,
                     THUMBNAIL_MAX_NOTES,
                 ) {
-                    painter.rect_filled(bar, 0.0, note_color);
+                    body_painter.rect_filled(bar, 0.0, note_color);
                 }
             }
-            painter.rect_stroke(
+            body_painter.rect_stroke(
                 rect,
                 0.0,
                 Stroke::new(

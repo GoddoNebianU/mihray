@@ -16,6 +16,7 @@ pub mod playlist_nav;
 pub mod playlist_paint;
 pub mod playlist_scroll;
 pub mod project_io;
+pub mod program_select;
 pub mod props;
 pub mod props_apply;
 pub mod shell;

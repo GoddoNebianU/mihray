@@ -14,18 +14,19 @@ const PLAYHEAD: Color32 = Color32::from_rgb(240, 120, 90);
 pub fn paint_ruler(painter: &egui::Painter, ruler: Rect, left: f64, ppb: f32, visible: f64) {
     let step = tick_step(ppb);
     let mut beat = (left / step).floor() * step;
+    let clipped = painter.with_clip_rect(ruler);
     while beat <= left + visible + step {
         let x = x_of(beat, ruler.left(), left, ppb);
-        if x >= ruler.left() - 1.0 && x <= ruler.right() + 1.0 {
+        if x >= ruler.left() && x <= ruler.right() + 1.0 {
             let bar = (beat % 4.0).abs() < 1e-6;
             let height = if bar { 10.0 } else { 5.0 };
-            painter.line_segment(
+            clipped.line_segment(
                 [pos2(x, ruler.bottom() - height), pos2(x, ruler.bottom())],
                 Stroke::new(1.0, Color32::from_gray(if bar { 150 } else { 90 })),
             );
             if bar && 4.0 * ppb >= 24.0 {
                 let number = (beat / 4.0).round() as i64 + 1;
-                painter.text(
+                clipped.text(
                     pos2(x + 3.0, ruler.top() + 3.0),
                     Align2::LEFT_TOP,
                     number.to_string(),

@@ -257,13 +257,19 @@ impl DawApp {
         if action.play || action.play_scene {
             self.engine.play();
         }
-        if !action.previews.is_empty() {
-            let channel = self
-                .editor
-                .as_ref()
-                .map(|editor| editor.selected_channel)
-                .unwrap_or(0);
-            for preview in &action.previews {
+        let channel = self
+            .editor
+            .as_ref()
+            .map(|editor| editor.selected_channel)
+            .unwrap_or(0);
+        for key in &action.preview_offs {
+            self.engine.preview_off(channel, *key);
+        }
+        for preview in &action.previews {
+            if preview.sustained {
+                self.engine
+                    .preview_hold(channel, preview.key, preview.velocity);
+            } else {
                 self.engine.preview_on(
                     channel,
                     preview.key,

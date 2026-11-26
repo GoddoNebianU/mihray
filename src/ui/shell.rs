@@ -91,10 +91,7 @@ impl DawApp {
             }
             if self.editor.is_some() {
                 ui.separator();
-                ui.label("钢琴卷帘");
-                if ui.small_button("返回播放列表").clicked() {
-                    self.switch_view(MainView::Playlist);
-                }
+                let _ = ui.selectable_label(true, "钢琴卷帘");
             }
         });
     }

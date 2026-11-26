@@ -48,6 +48,7 @@ pub enum Dialog {
     Clip(ClipDialog),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModalAction {
     Open,
     Cancel,
@@ -97,26 +98,28 @@ fn path_modal(
     action
 }
 
-fn confirm_modal(ctx: &egui::Context, title: &str, message: &str) -> bool {
-    let mut confirmed = false;
-    let mut cancelled = false;
-    egui::Modal::new(Id::new(("confirm-modal", title))).show(ctx, |ui| {
+fn confirm_modal(ctx: &egui::Context, title: &str, message: &str) -> ModalAction {
+    let mut action = ModalAction::Open;
+    let modal = egui::Modal::new(Id::new(("confirm-modal", title))).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.heading(title);
         ui.label(message);
         ui.horizontal(|ui| {
             if ui.button("取消").clicked() {
-                cancelled = true;
+                action = ModalAction::Cancel;
             }
             if ui
                 .add(egui::Button::new("确定").fill(Color32::from_rgb(150, 60, 60)))
                 .clicked()
             {
-                confirmed = true;
+                action = ModalAction::Confirm;
             }
         });
     });
-    confirmed && !cancelled
+    if modal.backdrop_response.clicked() && matches!(action, ModalAction::Open) {
+        action = ModalAction::Cancel;
+    }
+    action
 }
 
 pub fn show(app: &mut DawApp, ctx: &egui::Context) {
@@ -273,16 +276,24 @@ pub fn show(app: &mut DawApp, ctx: &egui::Context) {
             let message = format!(
                 "删除通道「{name}」只移除工程元数据；pattern 中的音符仍保留在 .mid 文件里。"
             );
-            if confirm_modal(ctx, "删除通道", &message) {
-                app.delete_channel_by_id(id);
+            match confirm_modal(ctx, "删除通道", &message) {
+                ModalAction::Open => {
+                    app.dialog = Some(Dialog::ConfirmDeleteChannel { id, name });
+                }
+                ModalAction::Cancel => {}
+                ModalAction::Confirm => app.delete_channel_by_id(id),
             }
         }
         Dialog::ConfirmDeletePattern { id, name } => {
             let message = format!(
                 "删除 pattern「{name}」会同时移除时间线上引用它的 clip；.mid 文件保留在磁盘上。"
             );
-            if confirm_modal(ctx, "删除 Pattern", &message) {
-                app.delete_pattern_by_id(id);
+            match confirm_modal(ctx, "删除 Pattern", &message) {
+                ModalAction::Open => {
+                    app.dialog = Some(Dialog::ConfirmDeletePattern { id, name });
+                }
+                ModalAction::Cancel => {}
+                ModalAction::Confirm => app.delete_pattern_by_id(id),
             }
         }
         Dialog::Channel(mut dialog) => match props::channel_window(ctx, &mut dialog) {
@@ -333,5 +344,30 @@ pub fn show(app: &mut DawApp, ctx: &egui::Context) {
                 },
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirm_modal_defaults_to_open() {
+        let ctx = egui::Context::default();
+        let mut out = None;
+        // egui 0.35 exposes `run_ui` (the old `Context::run` is private).
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 720.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                out = Some(confirm_modal(ui.ctx(), "t", "m"));
+            },
+        );
+        assert_eq!(out, Some(ModalAction::Open));
     }
 }

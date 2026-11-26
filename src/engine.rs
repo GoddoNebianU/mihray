@@ -236,7 +236,6 @@ enum PreviewCommand {
         velocity: u8,
         deadline: u64,
     },
-    #[allow(dead_code)]
     Off {
         channel: u8,
         key: u8,
@@ -273,7 +272,6 @@ impl PreviewQueue {
         });
     }
 
-    #[allow(dead_code)]
     fn off(&mut self, channel: u8, key: u8) {
         self.commands.push(PreviewCommand::Off { channel, key });
     }
@@ -589,10 +587,20 @@ impl Engine {
         );
     }
 
-    #[allow(dead_code)]
     pub fn preview_off(&self, channel: u8, key: u8) {
         let mut state = self.state.lock().unwrap();
         state.previews.off(channel.min(15), key.min(127));
+    }
+
+    /// 持续试听：使用无限截止时间，直到显式 `preview_off`/`cancel_all`。
+    pub fn preview_hold(&self, channel: u8, key: u8, velocity: u8) {
+        let mut state = self.state.lock().unwrap();
+        state.previews.on(
+            channel.min(15),
+            key.min(127),
+            velocity.clamp(1, 127),
+            u64::MAX,
+        );
     }
 
     pub fn preview_cancel_all(&self) {
@@ -805,6 +813,30 @@ mod tests {
         previews.on(2, 60, 100, 10);
         previews.clear();
         assert!(previews.advance(0).is_empty());
+    }
+
+    #[test]
+    fn preview_hold_survives_large_advance_and_preview_off_emits_note_off() {
+        let mut previews = PreviewQueue::default();
+        previews.on(2, 60, 100, u64::MAX);
+        assert_eq!(
+            previews.advance(0),
+            vec![PreviewAction::NoteOn {
+                channel: 2,
+                key: 60,
+                velocity: 100
+            }]
+        );
+        assert!(previews.advance(u64::MAX - 1).is_empty());
+
+        previews.off(2, 60);
+        assert_eq!(
+            previews.advance(u64::MAX - 1),
+            vec![PreviewAction::NoteOff {
+                channel: 2,
+                key: 60
+            }]
+        );
     }
 
     #[test]

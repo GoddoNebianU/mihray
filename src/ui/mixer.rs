@@ -1,4 +1,5 @@
-use crate::{program_label, DawApp};
+use super::program_select::program_combo;
+use crate::DawApp;
 use eframe::egui::{self, Color32};
 use mihray::project::Articulation;
 
@@ -32,11 +33,18 @@ pub fn show(app: &mut DawApp, ui: &mut egui::Ui) {
                             {
                                 select = Some(index);
                             }
-                            ui.label(format!(
-                                "Ch {} · {}",
-                                channel.midi_channel + 1,
-                                program_label(channel.midi_channel, channel.program)
-                            ));
+                            ui.label(format!("Ch {}", channel.midi_channel + 1));
+                            let channel_id = channel.id;
+                            let midi_channel = channel.midi_channel;
+                            if program_combo(
+                                ui,
+                                ("mixer-program", channel_id),
+                                midi_channel,
+                                &mut channel.program,
+                            ) {
+                                dirty = true;
+                                commit = true;
+                            }
 
                             let vol =
                                 ui.add(egui::Slider::new(&mut channel.volume, 0.0..=1.0).text("Vol"));

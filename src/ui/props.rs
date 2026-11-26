@@ -1,4 +1,4 @@
-use crate::program_label;
+use super::program_select::program_combo;
 use eframe::egui::{self, Color32};
 use mihray::project::{clamp_program_for_channel, Articulation, Channel, Pattern};
 
@@ -122,22 +122,12 @@ pub fn channel_window(ctx: &egui::Context, dialog: &mut ChannelDialog) -> PropsR
                     ui.end_row();
 
                     ui.label("音色");
-                    ui.horizontal(|ui| {
-                        let max = if dialog.draft.midi_channel == 9 {
-                            8
-                        } else {
-                            127
-                        };
-                        ui.add(
-                            egui::DragValue::new(&mut dialog.draft.program)
-                                .range(0..=max)
-                                .speed(1.0),
-                        );
-                        ui.label(program_label(
-                            dialog.draft.midi_channel,
-                            dialog.draft.program,
-                        ));
-                    });
+                    program_combo(
+                        ui,
+                        ("channel-props-program", dialog.index),
+                        dialog.draft.midi_channel,
+                        &mut dialog.draft.program,
+                    );
                     ui.end_row();
 
                     ui.label("音量");

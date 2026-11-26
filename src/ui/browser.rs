@@ -1,6 +1,7 @@
 use super::dialogs::Dialog;
-use crate::{program_label, DawApp};
-use eframe::egui::{self, Button};
+use super::program_select::program_combo;
+use crate::DawApp;
+use eframe::egui::{self, Button, Color32};
 use mihray::project::Articulation;
 
 pub fn show(app: &mut DawApp, ui: &mut egui::Ui) {
@@ -84,7 +85,17 @@ pub fn show(app: &mut DawApp, ui: &mut egui::Ui) {
                         });
                     });
 
-                    ui.label(program_label(channel.midi_channel, channel.program));
+                    let channel_id = channel.id;
+                    let midi_channel = channel.midi_channel;
+                    if program_combo(
+                        ui,
+                        ("browser-program", channel_id),
+                        midi_channel,
+                        &mut channel.program,
+                    ) {
+                        channels_dirty = true;
+                        channels_commit = true;
+                    }
 
                     let vol =
                         ui.add(egui::Slider::new(&mut channel.volume, 0.0..=1.0).text("Vol"));
@@ -185,6 +196,14 @@ pub fn show(app: &mut DawApp, ui: &mut egui::Ui) {
             delete_pattern = true;
         }
     });
+
+    ui.label(
+        egui::RichText::new(
+            "单击设为播放列表画笔，双击打开钢琴卷帘；在空轨道单击放置 clip；删除 Pattern 会同时移除引用它的 clip。",
+        )
+        .small()
+        .color(Color32::from_gray(140)),
+    );
 
     egui::ScrollArea::vertical()
         .id_salt("pattern-picker")

@@ -34,20 +34,28 @@ fn transport_bpm(bpm: f64) -> f64 {
 
 /// The audible window of a clip inside its pattern, in pattern beats.
 ///
-/// Returns `(offset, end)` where `offset` is clamped to `[0, pattern_len]` and
-/// `end <= pattern_len`. A window with no positive length yields `None`.
+/// Returns `(offset, end)`. An explicit `length` is authoritative: `offset` is
+/// only made finite and non-negative, `end = offset + length`, and the window
+/// may extend past the pattern's natural end (a silent tail) or cover an empty
+/// pattern. With no explicit length (`None`), `offset` is clamped to
+/// `[0, pattern_len]` and `end` is the pattern's natural end. A window is
+/// returned only when `end` is finite and greater than `offset`.
 pub fn clip_window(clip: &Clip, pattern_len_beats: f64) -> Option<(f64, f64)> {
     let pattern_len = finite_nonneg(pattern_len_beats);
-    let offset = finite_nonneg(clip.offset).min(pattern_len);
-    let length = match clip.length {
-        Some(length) => finite_nonneg(length),
-        None => (pattern_len - offset).max(0.0),
+    let (offset, end) = match clip.length {
+        Some(length) => {
+            let offset = finite_nonneg(clip.offset);
+            (offset, offset + finite_nonneg(length))
+        }
+        None => {
+            let offset = finite_nonneg(clip.offset).min(pattern_len);
+            (offset, pattern_len)
+        }
     };
-    let end = (offset + length).min(pattern_len);
-    if end <= offset {
-        None
-    } else {
+    if end.is_finite() && end > offset {
         Some((offset, end))
+    } else {
+        None
     }
 }
 
@@ -205,7 +213,8 @@ pub fn build_schedule(
     events
 }
 
-/// Timeline length in beats, i.e. the furthest clip window end.
+/// Timeline length in beats: the furthest clip window end, including the silent
+/// tail of an explicit clip length.
 pub fn timeline_end_beats(
     project: &Project,
     patterns: &HashMap<u32, ParsedMidi>,
@@ -304,9 +313,22 @@ mod tests {
         assert_eq!(clip_window(&clip(0, 0.0, 1.0, Some(2.0)), 4.0), Some((1.0, 3.0)));
         assert_eq!(clip_window(&clip(0, 0.0, 1.0, None), 4.0), Some((1.0, 4.0)));
         assert_eq!(clip_window(&clip(0, 0.0, 9.0, None), 4.0), None);
-        assert_eq!(clip_window(&clip(0, 0.0, -2.0, Some(10.0)), 4.0), Some((0.0, 4.0)));
+        assert_eq!(clip_window(&clip(0, 0.0, -2.0, Some(10.0)), 4.0), Some((0.0, 10.0)));
         assert_eq!(clip_window(&clip(0, 0.0, 1.0, Some(0.0)), 4.0), None);
         assert_eq!(clip_window(&clip(0, 0.0, 0.0, None), 0.0), None);
+    }
+
+    #[test]
+    fn explicit_length_beyond_pattern_and_empty_pattern() {
+        assert_eq!(clip_window(&clip(0, 0.0, 0.0, Some(8.0)), 0.0), Some((0.0, 8.0)));
+        assert_eq!(clip_window(&clip(0, 0.0, 1.0, Some(6.0)), 4.0), Some((1.0, 7.0)));
+    }
+
+    #[test]
+    fn clip_window_rejects_invalid_length() {
+        assert_eq!(clip_window(&clip(0, 0.0, 0.0, Some(f64::NAN)), 4.0), None);
+        assert_eq!(clip_window(&clip(0, 0.0, 0.0, Some(f64::INFINITY)), 4.0), None);
+        assert_eq!(clip_window(&clip(0, 0.0, 0.0, Some(-3.0)), 4.0), None);
     }
 
     #[test]
@@ -430,6 +452,24 @@ mod tests {
             ..Project::default()
         };
         assert!((timeline_end_beats(&project, &patterns) - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn timeline_end_counts_explicit_silent_tail() {
+        let empty = single_pattern(Vec::new(), 0.0);
+        let project = Project {
+            channels: vec![channel(0, 0, Articulation::Sustain)],
+            tracks: vec![lane(0, "L", 0, vec![clip(0, 0.0, 0.0, Some(8.0))])],
+            ..Project::default()
+        };
+        assert!((timeline_end_beats(&project, &empty) - 8.0).abs() < 1e-9);
+
+        let project = Project {
+            channels: vec![channel(0, 0, Articulation::Sustain)],
+            tracks: vec![lane(0, "L", 0, vec![clip(0, 20.0, 0.0, Some(100.0))])],
+            ..Project::default()
+        };
+        assert!((timeline_end_beats(&project, &empty) - 120.0).abs() < 1e-9);
     }
 
     #[test]

@@ -46,9 +46,10 @@ pub fn clip_rect(
     height: f32,
 ) -> Rect {
     let x = x_of(start, lane_left, left_beat, ppb);
+    let width = ((len.max(0.0) as f32) * ppb).min(f32::MAX);
     Rect::from_min_size(
         Pos2::new(x, row_top),
-        Vec2::new((len.max(0.0) as f32) * ppb, height.max(1.0)),
+        Vec2::new(width, height.max(1.0)),
     )
 }
 
@@ -283,8 +284,16 @@ mod tests {
         assert!((effective_len(&clip(0.0, 0.0, None), 4.0) - 4.0).abs() < 1e-9);
         assert!((effective_len(&clip(0.0, 1.0, None), 4.0) - 3.0).abs() < 1e-9);
         assert!((effective_len(&clip(0.0, 0.0, Some(2.0)), 4.0) - 2.0).abs() < 1e-9);
+        assert!((effective_len(&clip(0.0, 0.0, Some(8.0)), 0.0) - 8.0).abs() < 1e-9);
         assert_eq!(effective_len(&clip(0.0, 0.0, None), 0.0), MIN_CLIP_BEATS);
         assert_eq!(effective_len(&clip(0.0, 9.0, None), 4.0), MIN_CLIP_BEATS);
+    }
+
+    #[test]
+    fn clip_rect_never_returns_non_finite_width() {
+        let rect = clip_rect(0.0, f64::MAX, 100.0, 50.0, 0.0, 32.0, 40.0);
+        assert!(rect.width().is_finite(), "width {}", rect.width());
+        assert!(rect.right().is_finite(), "right {}", rect.right());
     }
 
     #[test]

@@ -92,8 +92,9 @@ fn clip_add_defaults_fields_and_allows_overlap() {
     let info = assert_ok(&run_cli(&dir.path, &["info"]));
     assert_eq!(info["tracks"][0]["clips"].as_array().map(Vec::len), Some(2));
     assert_eq!(starts(&info), vec![0.0, 2.0]);
-    // Window of clip 0 is 0..4 beats; clip 1 starts at 2 with (4-1)=3 beats -> 5.
-    assert_eq!(info["duration"].as_f64(), Some(2.5));
+    // Window of clip 0 is 0..4 beats; clip 1 starts at 2 with an explicit
+    // length of 4 from offset 1 -> 2 + 4 = 6 beats at 120 BPM = 3 s.
+    assert_eq!(info["duration"].as_f64(), Some(3.0));
 
     for args in [
         vec!["--track", "L", "--pattern", "P", "--start", "-1"],
@@ -397,8 +398,8 @@ fn info_duration_is_max_clip_window_end_in_seconds() {
     let info = assert_ok(&run_cli(&dir.path, &["info"]));
     assert_eq!(info["duration"].as_f64(), Some(12.0));
 
-    // A long length is clamped to the pattern's natural 4-beat length:
-    // 20 + 4 = 24 beats at 60 BPM = 24 s.
+    // An explicit length is authoritative and may extend past the pattern's
+    // natural end: 20 + 100 = 120 beats at 60 BPM = 120 s.
     add_clip(
         &dir.path,
         &[
@@ -406,14 +407,25 @@ fn info_duration_is_max_clip_window_end_in_seconds() {
         ],
     );
     let info = assert_ok(&run_cli(&dir.path, &["info"]));
-    assert_eq!(info["duration"].as_f64(), Some(24.0));
+    assert_eq!(info["duration"].as_f64(), Some(120.0));
 
     assert_ok(&run_cli(
         &dir.path,
         &["project", "set", "--bpm", "120"],
     ));
     let info = assert_ok(&run_cli(&dir.path, &["info"]));
-    assert_eq!(info["duration"].as_f64(), Some(12.0));
+    assert_eq!(info["duration"].as_f64(), Some(60.0));
+
+    // A silent tail is included as well: offset 0..10 on a 4-beat pattern,
+    // placed at 200 -> 210 beats at 120 BPM = 105 s.
+    add_clip(
+        &dir.path,
+        &[
+            "--track", "L", "--pattern", "P", "--start", "200", "--offset", "0", "--length", "10",
+        ],
+    );
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    assert_eq!(info["duration"].as_f64(), Some(105.0));
 }
 
 #[test]

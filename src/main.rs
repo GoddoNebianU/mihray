@@ -23,7 +23,7 @@ use ui::MainView;
 const WATCH_INTERVAL: Duration = Duration::from_millis(100);
 const PREVIEW_NOTE_SECONDS: f64 = 0.5;
 
-const GM_NAMES: [&str; 128] = [
+pub(crate) const GM_NAMES: [&str; 128] = [
     "Piano",
     "Bright Piano",
     "Electric Grand",
@@ -165,7 +165,7 @@ const TRACK_COLORS: [Color32; 8] = [
     Color32::from_rgb(120, 130, 200),
 ];
 
-const DRUM_KITS: [&str; 9] = [
+pub(crate) const DRUM_KITS: [&str; 9] = [
     "Standard",
     "Room",
     "Power",

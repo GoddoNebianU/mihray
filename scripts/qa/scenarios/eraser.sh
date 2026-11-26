@@ -16,7 +16,7 @@ SHOT="bash $QA_DIR/shot.sh"
 sleep 0.5
 
 # Open the "verse" pattern in the piano roll by double-clicking its row in the Picker.
-python3 "$QA_DIR/xin.py" dclick 28 365
+python3 "$QA_DIR/xin.py" dclick 28 396
 sleep 0.8
 $SHOT "$OUTDIR/00-piano-roll.png" "$OUTDIR/state.env"
 "$CLI" -p "$PROJECT" notes get --pattern verse > "$OUTDIR/before.json"

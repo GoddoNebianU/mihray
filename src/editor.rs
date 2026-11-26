@@ -215,6 +215,8 @@ pub struct GhostNote {
 pub struct PreviewNote {
     pub key: u8,
     pub velocity: u8,
+    /// 持续试听（按住琴键）为 true；绘制/拖拽等一次性试听为 false。
+    pub sustained: bool,
 }
 
 #[derive(Debug, Default)]
@@ -228,6 +230,8 @@ pub struct EditorAction {
     pub play: bool,
     /// 本帧累积的试听事件，由主程序转发给音频回调。
     pub previews: Vec<PreviewNote>,
+    /// 本帧需要停止的持续试听音高（先于 `previews` 处理）。
+    pub preview_offs: Vec<u8>,
     /// 用户在卷帘内修改了活动通道的发音法；主程序负责持久化。
     pub articulation: Option<(u8, Articulation)>,
     /// 请求应用级撤销；由主程序统一分发，避免与全局快捷键重复触发。
@@ -459,6 +463,10 @@ pub struct EditorState {
     props: Option<NoteProps>,
     /// 待主程序取走的试听事件（每帧结束时排空）。
     preview_queue: Vec<PreviewNote>,
+    /// 待主程序取走的持续试听停止事件（每帧结束时排空）。
+    preview_off_queue: Vec<u8>,
+    /// 当前按住的琴键音高；松开或失焦时发出对应 note-off。
+    held_key: Option<u8>,
     /// 上一次试听的音高与时间，用于节流。
     last_preview: Option<(u8, f64)>,
 
@@ -468,6 +476,10 @@ pub struct EditorState {
     redo_available: bool,
     color: Color32,
     source: Option<PathBuf>,
+}
+
+fn held_key_should_release(held: bool, primary_down: bool, focused: bool) -> bool {
+    held && (!primary_down || !focused)
 }
 
 impl EditorState {
@@ -507,6 +519,8 @@ impl EditorState {
             key_flash: None,
             props: None,
             preview_queue: Vec::new(),
+            preview_off_queue: Vec::new(),
+            held_key: None,
             last_preview: None,
             history: History::new(),
             undo_available: false,
@@ -825,6 +839,7 @@ impl EditorState {
                 FontId::proportional(13.0),
                 Color32::from_gray(160),
             );
+            action.preview_offs = std::mem::take(&mut self.preview_off_queue);
             action.previews = std::mem::take(&mut self.preview_queue);
             action.changed = changed;
             return action;
@@ -1052,11 +1067,12 @@ impl EditorState {
             changed = true;
         }
 
-        if self.key_flash.is_some() {
+        if self.key_flash.is_some() || self.held_key.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
         }
 
+        action.preview_offs = std::mem::take(&mut self.preview_off_queue);
         action.previews = std::mem::take(&mut self.preview_queue);
         action.changed = changed;
         action
@@ -1541,6 +1557,14 @@ impl EditorState {
             modifiers: i.modifiers,
             time: i.time,
         });
+
+        if held_key_should_release(
+            self.held_key.is_some(),
+            pointer.primary_down,
+            ui.input(|i| i.focused),
+        ) {
+            self.release_held_key();
+        }
 
         let mut changed = false;
         let over_grid = ui.rect_contains_pointer(zones.grid);
@@ -2041,8 +2065,21 @@ impl EditorState {
         true
     }
 
+    fn release_held_key(&mut self) -> bool {
+        let Some(key) = self.held_key.take() else {
+            return false;
+        };
+        self.preview_off_queue.push(key);
+        self.last_preview = None;
+        true
+    }
+
     fn press_key(&mut self, view: View, pos: Pos2, time: f64) {
         let key = view.key_at(pos.y).clamp(0, 127) as u8;
+        if let Some(previous) = self.held_key.take() {
+            self.preview_off_queue.push(previous);
+        }
+        self.held_key = Some(key);
         self.last_key = key;
         self.key_flash = Some((key, time + 0.18));
         let velocity = self
@@ -2052,7 +2089,12 @@ impl EditorState {
             .find(|note| note.key == key && note.channel == self.selected_channel)
             .map(|note| note.velocity)
             .unwrap_or(100);
-        self.emit_preview(key, velocity, time);
+        self.last_preview = None;
+        self.preview_queue.push(PreviewNote {
+            key,
+            velocity: velocity.clamp(1, 127),
+            sustained: true,
+        });
     }
 
     fn press_velocity(
@@ -2180,6 +2222,7 @@ impl EditorState {
         self.preview_queue.push(PreviewNote {
             key,
             velocity: velocity.clamp(1, 127),
+            sustained: false,
         });
     }
 
@@ -2641,6 +2684,7 @@ impl EditorState {
             );
             let black = is_black_key(key as u8);
             let hovered = hover_key == Some(key);
+            let held = self.held_key == Some(key as u8);
             let flashing = self
                 .key_flash
                 .is_some_and(|(flash_key, until)| flash_key == key as u8 && now < until);
@@ -2649,7 +2693,13 @@ impl EditorState {
             } else {
                 WHITE_KEY
             };
-            if flashing {
+            if held {
+                white_fill = if black {
+                    self.color.gamma_multiply(0.6)
+                } else {
+                    self.color
+                };
+            } else if flashing {
                 white_fill = self.color.gamma_multiply(1.05);
             }
             painter.rect_filled(row, 0.0, white_fill);
@@ -2659,7 +2709,9 @@ impl EditorState {
                 } else {
                     BLACK_KEY
                 };
-                if flashing {
+                if held {
+                    black_fill = self.color;
+                } else if flashing {
                     black_fill = self.color.gamma_multiply(0.8);
                 }
                 let key_rect = Rect::from_min_size(
@@ -3930,25 +3982,92 @@ mod tests {
     }
 
     #[test]
-    fn preview_emits_on_key_press_and_is_rate_limited() {
+    fn preview_emit_is_rate_limited() {
+        let mut editor = editor_with(Vec::new());
+
+        editor.emit_preview(60, 100, 1.0);
+        assert_eq!(
+            editor.preview_queue,
+            vec![PreviewNote {
+                key: 60,
+                velocity: 100,
+                sustained: false
+            }]
+        );
+
+        editor.emit_preview(60, 100, 1.01);
+        assert_eq!(editor.preview_queue.len(), 1);
+
+        editor.emit_preview(60, 100, 1.2);
+        assert_eq!(editor.preview_queue.len(), 2);
+    }
+
+    #[test]
+    fn key_press_holds_sustained_preview() {
         let mut editor = editor_with(Vec::new());
         let view = test_view();
         let pos = Pos2::new(view.x_of(0.0), view.row_top(60) + 2.0);
 
         editor.press_key(view, pos, 1.0);
+
+        assert_eq!(editor.held_key, Some(60));
         assert_eq!(
             editor.preview_queue,
             vec![PreviewNote {
                 key: 60,
-                velocity: 100
+                velocity: 100,
+                sustained: true
             }]
         );
+    }
 
-        editor.press_key(view, pos, 1.01);
-        assert_eq!(editor.preview_queue.len(), 1);
+    #[test]
+    fn key_release_emits_note_off() {
+        let mut editor = editor_with(Vec::new());
+        let view = test_view();
+        let pos = Pos2::new(view.x_of(0.0), view.row_top(60) + 2.0);
 
-        editor.press_key(view, pos, 1.2);
-        assert_eq!(editor.preview_queue.len(), 2);
+        editor.press_key(view, pos, 1.0);
+        editor.preview_off_queue.clear();
+
+        assert!(editor.release_held_key());
+        assert_eq!(editor.held_key, None);
+        assert_eq!(editor.preview_off_queue, vec![60]);
+        assert!(!editor.release_held_key());
+        assert_eq!(editor.preview_off_queue, vec![60]);
+    }
+
+    #[test]
+    fn pressing_another_key_releases_previous() {
+        let mut editor = editor_with(Vec::new());
+        let view = test_view();
+        let pos60 = Pos2::new(view.x_of(0.0), view.row_top(60) + 2.0);
+        let pos62 = Pos2::new(view.x_of(0.0), view.row_top(62) + 2.0);
+
+        editor.press_key(view, pos60, 1.0);
+        editor.preview_queue.clear();
+        editor.preview_off_queue.clear();
+
+        editor.press_key(view, pos62, 1.1);
+
+        assert_eq!(editor.preview_off_queue, vec![60]);
+        assert_eq!(editor.held_key, Some(62));
+        assert_eq!(
+            editor.preview_queue.last(),
+            Some(&PreviewNote {
+                key: 62,
+                velocity: 100,
+                sustained: true
+            })
+        );
+    }
+
+    #[test]
+    fn held_key_should_release_on_up_or_focus_loss() {
+        assert!(held_key_should_release(true, false, true));
+        assert!(held_key_should_release(true, true, false));
+        assert!(!held_key_should_release(true, true, true));
+        assert!(!held_key_should_release(false, false, true));
     }
 
     #[test]
@@ -3963,7 +4082,8 @@ mod tests {
             editor.preview_queue,
             vec![PreviewNote {
                 key: 60,
-                velocity: 100
+                velocity: 100,
+                sustained: false
             }]
         );
     }
