@@ -5,3 +5,11 @@
 /scripts/qa/artifacts/
 .mihray.lock
 __pycache__/
+
+# Local DAW project data and renders live outside this repo (~/mihray-projects).
+/project.json
+/midi/
+/symphony/
+/symphonyAB/
+/*.wav
+/*.mp3
