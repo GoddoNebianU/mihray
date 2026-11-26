@@ -2,6 +2,10 @@
 //!
 //! 这些函数不接触 egui 上下文或应用状态，方便单元测试；界面两侧（左侧轨道
 //! 名称栏与右侧场景泳道）都从 [`row_rect`] / [`row_top`] 取行位置，保证对齐。
+//!
+//! The playlist UI now uses `ui::playlist_geometry`; these helpers are kept
+//! (with their tests) as reference geometry and for future thumbnail work.
+#![allow(dead_code)]
 
 use eframe::egui::{Pos2, Rect, Vec2};
 use mihray::midi::MidiNote;
@@ -204,6 +208,7 @@ mod tests {
 
     fn note(key: u8, start: f64, length: f64) -> MidiNote {
         MidiNote {
+            channel: 0,
             key,
             velocity: 100,
             start,

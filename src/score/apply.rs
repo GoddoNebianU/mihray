@@ -29,6 +29,7 @@ pub fn resolved_part_notes(
 
     let build = compiler::build_spans(score, DEFAULT_VELOCITY)?;
     let ppq = Fraction::integer(i128::from(score.ppq.max(1)));
+    let channel = score.parts[index].midi_channel().clamp(0, 15) as u8;
 
     let mut entries: Vec<(i64, i64, i32, i32)> = Vec::new();
     for span in &build.spans {
@@ -52,6 +53,7 @@ pub fn resolved_part_notes(
         let length = Fraction::integer(i128::from(end - start))
             .checked_div(&ppq)?;
         notes.push(MidiNote {
+            channel,
             key: pitch.clamp(0, 127) as u8,
             velocity: velocity as u8,
             start: start_beat.to_f64(),

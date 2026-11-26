@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
-use mihray::midi;
-use mihray::project::Project;
+use mihray::midi::{self, MidiNote};
 use mihray::score::model::{Score, ScoreError};
 use mihray::score::{parse_score, resolved_part_notes, write_score_midi};
 use serde_json::{json, Value};
@@ -40,41 +39,67 @@ pub fn apply(invocation: &Invocation) -> Result<Value, CliError> {
     let project_path = project_io::resolve_project_path(invocation.project.as_deref());
     let _lock = project_io::lock(&project_path)?;
     let project = project_io::load_required(&project_path)?;
-    let (track_index, scene_index) = resolve_target(&project, &invocation.opts)?;
-    let track = &project.tracks[track_index];
-    let scene = &track.scenes[scene_index];
-    let path = project_io::scene_path(&project_path, &scene.file);
+
+    let pattern_index = selectors::resolve_pattern(&project, invocation.opts.require("pattern")?)?;
+    let channel_index = selectors::resolve_channel(&project, invocation.opts.require("channel")?)?;
+    let midi_channel = project.channels[channel_index].midi_channel;
+    let path = project_io::pattern_path(&project_path, &project.patterns[pattern_index].file);
 
     let input = invocation.opts.require("input")?;
     let (_input_path, text) = read_input(input)?;
     let lenient = lenient(&invocation.opts)?;
     let score = parse(&text, lenient)?;
     let part = select_part(&score, invocation.opts.get("part"))?;
-    let mut notes = resolved_part_notes(&score, &part).map_err(score_error)?;
-    notes_io::sort(&mut notes);
+    let mut applied = resolved_part_notes(&score, &part).map_err(score_error)?;
+    for note in &mut applied {
+        note.channel = midi_channel;
+    }
+    notes_io::sort(&mut applied);
 
     let target_tempo = midi::tempo_usec(project.bpm);
     let existed = path.exists();
     let mut changed = !existed;
+    let mut combined: Vec<MidiNote> = applied.clone();
     if existed {
         let mut previous = midi::parse_file(&path).map_err(CliError::io)?;
         notes_io::sort(&mut previous.notes);
-        changed = previous.notes != notes
+        let mut merged: Vec<MidiNote> = previous
+            .notes
+            .iter()
+            .filter(|note| note.channel != midi_channel)
+            .cloned()
+            .collect();
+        merged.extend(applied.iter().cloned());
+        notes_io::sort(&mut merged);
+        changed = previous.notes != merged
             || previous.ppq != 480
             || midi::tempo_usec(previous.bpm) != target_tempo;
+        combined = merged;
     }
 
     if changed {
-        midi::write_notes(&path, &notes, project.bpm, 480).map_err(CliError::io)?;
+        midi::write_notes(&path, &combined, project.bpm, 480).map_err(CliError::io)?;
     }
 
+    let pattern = &project.patterns[pattern_index];
+    let channel = &project.channels[channel_index];
     Ok(json!({
         "ok": true,
         "command": "score.apply",
-        "track": { "index": track_index, "name": track.name },
-        "scene": { "index": scene_index, "name": scene.name, "file": scene.file },
+        "pattern": {
+            "index": pattern_index,
+            "id": pattern.id,
+            "name": pattern.name,
+            "file": pattern.file,
+        },
+        "channel": {
+            "index": channel_index,
+            "id": channel.id,
+            "name": channel.name,
+            "midi_channel": channel.midi_channel,
+        },
         "part": part,
-        "note_count": notes.len(),
+        "note_count": applied.len(),
         "changed": changed,
         "bpm": project.bpm,
         "ppq": 480,
@@ -200,12 +225,4 @@ fn select_part(score: &Score, requested: Option<&str>) -> Result<String, CliErro
             .with_details(json!({ "available": part_names(score) })),
         ),
     }
-}
-
-fn resolve_target(project: &Project, opts: &Opts) -> Result<(usize, usize), CliError> {
-    let track_raw = opts.require("track")?;
-    let scene_raw = opts.require("scene")?;
-    let track_index = selectors::resolve_track(project, track_raw)?;
-    let scene_index = selectors::resolve_scene(&project.tracks[track_index], scene_raw)?;
-    Ok((track_index, scene_index))
 }

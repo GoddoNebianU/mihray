@@ -79,25 +79,24 @@ fn lock_timeout_millis() -> u64 {
         .unwrap_or(5000)
 }
 
-pub fn scene_path(project_path: &Path, file: &str) -> PathBuf {
+pub fn pattern_path(project_path: &Path, file: &str) -> PathBuf {
     project::resolve(project_path, file)
 }
 
-pub fn scene_referenced(
+/// Whether a resolved pattern file is already referenced by another pattern.
+pub fn pattern_referenced(
     project: &Project,
     project_path: &Path,
     target: &Path,
-    skip: Option<(usize, usize)>,
+    skip: Option<usize>,
 ) -> bool {
-    for (track_index, track) in project.tracks.iter().enumerate() {
-        for (scene_index, scene) in track.scenes.iter().enumerate() {
-            if skip == Some((track_index, scene_index)) {
-                continue;
-            }
-            let existing = project::resolve(project_path, &scene.file);
-            if same_path(&existing, target) {
-                return true;
-            }
+    for (index, pattern) in project.patterns.iter().enumerate() {
+        if skip == Some(index) {
+            continue;
+        }
+        let existing = project::resolve(project_path, &pattern.file);
+        if same_path(&existing, target) {
+            return true;
         }
     }
     false

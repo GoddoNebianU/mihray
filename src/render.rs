@@ -1,15 +1,17 @@
 //! 离线渲染：把工程按时间线混合成 WAV（原生）或 MP3（通过 ffmpeg）。
 //!
-//! 与 GUI 的实时引擎共享同一套 MIDI 时间语义：每个 scene 的事件已是相对秒，
-//! 叠加上 scene 的 `start` 后按时间排序。渲染不打开任何音频设备。
+//! 调度完全来自 [`crate::arrangement`]：clip 窗口、通道发音法和通道/轨道
+//! 可听性都在那里决定。渲染不打开任何音频设备。
 
 mod mp3;
 mod synth;
 #[cfg(test)]
 mod tests;
 
-use crate::midi::{self, NoteEvent, TimedEvent};
-use crate::project::{self, ProjectLock};
+use crate::arrangement::{self, ScheduledEvent};
+use crate::midi::{self, ParsedMidi};
+use crate::project::{self, Project, ProjectLock};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -78,7 +80,7 @@ pub struct RenderReport {
     pub bytes: u64,
 }
 
-/// 导出工程。先在锁内做一致快照（读工程 + 解析全部 MIDI），再释放锁渲染。
+/// 导出工程。先在锁内做一致快照（读工程 + 解析全部 pattern MIDI），再释放锁渲染。
 pub fn export_project(
     project_path: &Path,
     options: &ExportOptions,
@@ -91,7 +93,7 @@ pub fn export_project(
     let snapshot = snapshot(project_path)?;
 
     let timeline_end = timeline_end(&snapshot);
-    if snapshot.scenes.is_empty() || timeline_end <= 0.0 {
+    if snapshot.project.tracks.is_empty() || timeline_end <= 0.0 {
         return Err("工程没有可导出的内容".to_owned());
     }
 
@@ -111,6 +113,7 @@ pub fn export_project(
     let tail_frames = total_frames.saturating_sub(musical_frames);
 
     let events = build_events(&snapshot);
+    let channels = channel_settings(&snapshot.project);
     let plan = Plan {
         start: options.start,
         end,
@@ -119,7 +122,7 @@ pub fn export_project(
         tail_frames,
         soundfont: snapshot.soundfont,
         events,
-        tracks: snapshot.tracks,
+        channels,
     };
 
     let frames = match options.format {
@@ -161,27 +164,21 @@ fn validate_options(options: &ExportOptions) -> Result<(), String> {
     Ok(())
 }
 
-struct SceneData {
-    track: usize,
-    start: f64,
-    duration_beats: f64,
-    events: Vec<TimedEvent>,
+/// 每个 MIDI 通道的合成器设置，在播放前一次性应用。
+#[derive(Debug, Clone, PartialEq)]
+struct ChannelSettings {
+    midi_channel: u8,
+    program: u8,
+    volume: f32,
+    pan: f32,
 }
 
 #[derive(Clone)]
-struct TrackSettings {
-    program: u8,
-    volume: f32,
-    muted: bool,
-    solo: bool,
-    channel: u8,
-}
-
 struct Snapshot {
     soundfont: PathBuf,
     bpm: f64,
-    scenes: Vec<SceneData>,
-    tracks: Vec<TrackSettings>,
+    project: Project,
+    patterns: HashMap<u32, ParsedMidi>,
 }
 
 fn transport_bpm(bpm: f64) -> f64 {
@@ -192,16 +189,33 @@ fn transport_bpm(bpm: f64) -> f64 {
     }
 }
 
-fn scene_duration_seconds(duration_beats: f64, bpm: f64) -> f64 {
-    duration_beats * 60.0 / transport_bpm(bpm)
+fn timeline_end(snapshot: &Snapshot) -> f64 {
+    arrangement::timeline_end_beats(&snapshot.project, &snapshot.patterns) * 60.0
+        / transport_bpm(snapshot.bpm)
 }
 
-fn timeline_end(snapshot: &Snapshot) -> f64 {
-    snapshot
-        .scenes
+fn channel_settings(project: &Project) -> Vec<ChannelSettings> {
+    project
+        .channels
         .iter()
-        .map(|scene| scene.start + scene_duration_seconds(scene.duration_beats, snapshot.bpm))
-        .fold(f64::NEG_INFINITY, f64::max)
+        .map(|channel| ChannelSettings {
+            midi_channel: channel.midi_channel.min(15),
+            program: project::clamp_program_for_channel(
+                channel.midi_channel,
+                channel.program,
+            ),
+            volume: if channel.volume.is_finite() {
+                channel.volume.clamp(0.0, 1.0)
+            } else {
+                0.8
+            },
+            pan: if channel.pan.is_finite() {
+                channel.pan.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            },
+        })
+        .collect()
 }
 
 fn snapshot(project_path: &Path) -> Result<Snapshot, String> {
@@ -210,76 +224,28 @@ fn snapshot(project_path: &Path) -> Result<Snapshot, String> {
     let project = project::load(project_path)?;
     let soundfont = project::resolve(project_path, &project.soundfont);
     let bpm = transport_bpm(project.bpm);
-    let tracks = project
-        .tracks
-        .iter()
-        .enumerate()
-        .map(|(index, track)| TrackSettings {
-            program: track.program,
-            volume: track.volume,
-            muted: track.muted,
-            solo: track.solo,
-            channel: track.effective_channel(index),
-        })
-        .collect();
 
-    let mut scenes = Vec::new();
-    for (track_index, track) in project.tracks.iter().enumerate() {
-        for scene in &track.scenes {
-            if scene.file.is_empty() {
-                continue;
-            }
-            let path = project::resolve(project_path, &scene.file);
-            let parsed = midi::parse_file(&path)?;
-            scenes.push(SceneData {
-                track: track_index,
-                start: f64::from(scene.start),
-                duration_beats: parsed.duration_beats,
-                events: parsed.events,
-            });
+    let mut patterns = HashMap::new();
+    for pattern in &project.patterns {
+        if pattern.file.is_empty() {
+            continue;
         }
+        let path = project::resolve(project_path, &pattern.file);
+        let parsed = midi::parse_file(&path)?;
+        patterns.insert(pattern.id, parsed);
     }
     drop(lock);
 
     Ok(Snapshot {
         soundfont,
         bpm,
-        scenes,
-        tracks,
+        project,
+        patterns,
     })
 }
 
-struct Scheduled {
-    time: f64,
-    track: usize,
-    event: NoteEvent,
-}
-
-fn track_audible(tracks: &[TrackSettings], index: usize) -> bool {
-    let Some(track) = tracks.get(index) else {
-        return false;
-    };
-    let any_solo = tracks.iter().any(|track| track.solo);
-    !track.muted && (!any_solo || track.solo)
-}
-
-fn build_events(snapshot: &Snapshot) -> Vec<Scheduled> {
-    let seconds_per_beat = 60.0 / transport_bpm(snapshot.bpm);
-    let mut events = Vec::new();
-    for scene in &snapshot.scenes {
-        if !track_audible(&snapshot.tracks, scene.track) {
-            continue;
-        }
-        for timed in &scene.events {
-            events.push(Scheduled {
-                time: scene.start + timed.beat * seconds_per_beat,
-                track: scene.track,
-                event: timed.event.clone(),
-            });
-        }
-    }
-    events.sort_by(|left, right| left.time.total_cmp(&right.time));
-    events
+fn build_events(snapshot: &Snapshot) -> Vec<ScheduledEvent> {
+    arrangement::build_schedule(&snapshot.project, &snapshot.patterns, snapshot.bpm)
 }
 
 struct Plan {
@@ -289,8 +255,8 @@ struct Plan {
     musical_frames: u64,
     tail_frames: u64,
     soundfont: PathBuf,
-    events: Vec<Scheduled>,
-    tracks: Vec<TrackSettings>,
+    events: Vec<ScheduledEvent>,
+    channels: Vec<ChannelSettings>,
 }
 
 fn file_len(path: &Path) -> Result<u64, String> {

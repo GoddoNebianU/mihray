@@ -1,64 +1,95 @@
+use mihray::project::Articulation;
+
 use crate::args::{Command, Opts};
 use crate::error::CliError;
 
 pub fn validate_requirements(command: Command, opts: &Opts) -> Result<(), CliError> {
     match command {
-        Command::NotesGet | Command::NotesClear => {
+        Command::Info
+        | Command::Schema
+        | Command::ChannelAdd
+        | Command::PatternAdd
+        | Command::TrackAdd => {}
+        Command::ChannelSet => {
+            opts.require("channel")?;
+            require_one(
+                opts,
+                &[
+                    "name",
+                    "midi-channel",
+                    "program",
+                    "volume",
+                    "pan",
+                    "muted",
+                    "solo",
+                    "articulation",
+                ],
+                "channel set requires at least one of --name, --midi-channel, --program, --volume, --pan, --muted, --solo, --articulation",
+            )?;
+        }
+        Command::ChannelDelete => {
+            opts.require("channel")?;
+        }
+        Command::PatternSet => {
+            opts.require("pattern")?;
+            require_one(
+                opts,
+                &["name", "file"],
+                "pattern set requires at least one of --name, --file",
+            )?;
+        }
+        Command::PatternDelete => {
+            opts.require("pattern")?;
+        }
+        Command::TrackSet => {
             opts.require("track")?;
-            opts.require("scene")?;
+            require_one(
+                opts,
+                &["name", "muted", "solo", "linked-channel"],
+                "track set requires at least one of --name, --muted, --solo, --linked-channel",
+            )?;
+        }
+        Command::TrackDelete => {
+            opts.require("track")?;
+        }
+        Command::ClipAdd => {
+            opts.require("track")?;
+            opts.require("pattern")?;
+        }
+        Command::ClipSet => {
+            opts.require("track")?;
+            opts.require("clip")?;
+            require_one(
+                opts,
+                &["pattern", "start", "length", "offset", "muted"],
+                "clip set requires at least one of --pattern, --start, --length, --offset, --muted",
+            )?;
+        }
+        Command::ClipDelete => {
+            opts.require("track")?;
+            opts.require("clip")?;
+        }
+        Command::NotesGet | Command::NotesClear => {
+            opts.require("pattern")?;
         }
         Command::NotesTranspose => {
-            opts.require("track")?;
-            opts.require("scene")?;
+            opts.require("pattern")?;
             opts.require("semitones")?;
         }
         Command::NotesSet | Command::NotesAdd => {
-            opts.require("track")?;
-            opts.require("scene")?;
+            opts.require("pattern")?;
             if opts.has("notes") == opts.has("notes-file") {
                 return Err(CliError::usage(
                     "use exactly one of --notes or --notes-file",
                 ));
             }
         }
-        Command::SceneAdd => {
-            opts.require("track")?;
-        }
-        Command::SceneSet => {
-            opts.require("track")?;
-            opts.require("scene")?;
-            if !opts.has("name") && !opts.has("file") && !opts.has("start") {
-                return Err(CliError::usage(
-                    "scene set requires at least one of --name, --file, --start",
-                ));
-            }
-        }
-        Command::SceneDelete => {
-            opts.require("track")?;
-            opts.require("scene")?;
-        }
-        Command::TrackSet => {
-            opts.require("track")?;
-            if !opts.has("name")
-                && !opts.has("program")
-                && !opts.has("volume")
-                && !opts.has("muted")
-                && !opts.has("solo")
-            {
-                return Err(CliError::usage(
-                    "track set requires at least one of --name, --program, --volume, --muted, --solo",
-                ));
-            }
-        }
-        Command::TrackDelete => {
-            opts.require("track")?;
-        }
         Command::ProjectSet => {
-            if !opts.has("loop") && !opts.has("soundfont") && !opts.has("bpm") && !opts.has("key") {
-                return Err(CliError::usage(
-                    "project set requires at least one of --loop, --soundfont, --bpm, --key",
-                ));
-            }
+            require_one(
+                opts,
+                &["loop", "soundfont", "bpm", "key"],
+                "project set requires at least one of --loop, --soundfont, --bpm, --key",
+            )?;
         }
         Command::Export => {
             opts.require("output")?;
@@ -67,17 +98,24 @@ pub fn validate_requirements(command: Command, opts: &Opts) -> Result<(), CliErr
             opts.require("input")?;
         }
         Command::ScoreApply => {
+            opts.require("pattern")?;
+            opts.require("channel")?;
             opts.require("input")?;
-            opts.require("track")?;
-            opts.require("scene")?;
         }
         Command::ScoreRender => {
             opts.require("input")?;
             opts.require("output")?;
         }
-        Command::Info | Command::Schema | Command::TrackAdd => {}
     }
     Ok(())
+}
+
+fn require_one(opts: &Opts, names: &[&str], message: &str) -> Result<(), CliError> {
+    if names.iter().any(|name| opts.has(name)) {
+        Ok(())
+    } else {
+        Err(CliError::usage(message))
+    }
 }
 
 pub fn opt_f64(opts: &Opts, name: &str) -> Result<Option<f64>, CliError> {
@@ -136,4 +174,25 @@ pub fn opt_bool(opts: &Opts, name: &str) -> Result<Option<bool>, CliError> {
             .with_field(name)),
         },
     }
+}
+
+/// Parse `--articulation`, rejecting unknown labels instead of silently
+/// falling back to sustain. Matching is case-insensitive.
+pub fn opt_articulation(opts: &Opts) -> Result<Option<Articulation>, CliError> {
+    let Some(raw) = opts.get("articulation") else {
+        return Ok(None);
+    };
+    Articulation::ALL
+        .iter()
+        .copied()
+        .find(|articulation| articulation.label().eq_ignore_ascii_case(raw))
+        .map(Some)
+        .ok_or_else(|| {
+            let labels: Vec<&str> = Articulation::ALL.iter().map(|a| a.label()).collect();
+            CliError::validation(format!(
+                "--articulation must be one of {}",
+                labels.join(", ")
+            ))
+            .with_details(serde_json::json!({ "field": "articulation", "available": labels }))
+        })
 }

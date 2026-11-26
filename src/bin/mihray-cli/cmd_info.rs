@@ -1,8 +1,9 @@
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
 
-use mihray::midi;
-use mihray::project::{self, Project, Scene};
-use serde_json::{json, Value};
+use mihray::arrangement;
+use mihray::midi::{self, ParsedMidi};
+use mihray::project::{self, Project};
+use serde_json::{json, Map, Value};
 
 use crate::args::Invocation;
 use crate::error::CliError;
@@ -16,28 +17,136 @@ pub fn run(invocation: &Invocation) -> Result<Value, CliError> {
         None => (false, Project::default()),
     };
 
+    let bpm = if project.bpm.is_finite() && project.bpm > 0.0 {
+        project.bpm
+    } else {
+        project::DEFAULT_BPM
+    };
+
+    let mut parsed_by_id: HashMap<u32, ParsedMidi> = HashMap::new();
+    let mut pattern_views: Vec<Value> = Vec::with_capacity(project.patterns.len());
+    for (index, pattern) in project.patterns.iter().enumerate() {
+        let path = project_io::pattern_path(&project_path, &pattern.file);
+        let mut note_count = 0usize;
+        let mut notes_by_channel = Map::new();
+        let mut file_exists = false;
+        let mut file_error: Option<String> = None;
+        match midi::parse_file(&path) {
+            Ok(parsed) => {
+                file_exists = true;
+                note_count = parsed.notes.len();
+                let mut counts: HashMap<u8, usize> = HashMap::new();
+                for note in &parsed.notes {
+                    *counts.entry(note.channel).or_insert(0) += 1;
+                }
+                let mut ordered: Vec<(u8, usize)> = counts.into_iter().collect();
+                ordered.sort_by_key(|(channel, _)| *channel);
+                for (channel, count) in ordered {
+                    notes_by_channel.insert(channel.to_string(), json!(count));
+                }
+                parsed_by_id.insert(pattern.id, parsed);
+            }
+            Err(error) => {
+                if path.exists() {
+                    file_exists = true;
+                    file_error = Some(error);
+                }
+            }
+        }
+        let mut view = json!({
+            "index": index,
+            "id": pattern.id,
+            "name": pattern.name,
+            "file": pattern.file,
+            "file_exists": file_exists,
+            "note_count": note_count,
+            "notes_by_channel": Value::Object(notes_by_channel),
+        });
+        if let Some(error) = file_error {
+            view["file_error"] = Value::String(error);
+        }
+        pattern_views.push(view);
+    }
+
+    let duration_beats = arrangement::timeline_end_beats(&project, &parsed_by_id);
+    let duration = duration_beats * 60.0 / bpm;
+
+    let known_channels: HashSet<u8> = project
+        .channels
+        .iter()
+        .map(|channel| channel.midi_channel)
+        .collect();
+    let mut orphan_notes = 0usize;
+    for parsed in parsed_by_id.values() {
+        for note in &parsed.notes {
+            if !known_channels.contains(&note.channel) {
+                orphan_notes += 1;
+            }
+        }
+    }
+
+    let channels: Vec<Value> = project
+        .channels
+        .iter()
+        .enumerate()
+        .map(|(index, channel)| {
+            json!({
+                "index": index,
+                "id": channel.id,
+                "name": channel.name,
+                "midi_channel": channel.midi_channel,
+                "program": channel.program,
+                "volume": project_io::f32_json(channel.volume),
+                "pan": project_io::f32_json(channel.pan),
+                "muted": channel.muted,
+                "solo": channel.solo,
+                "articulation": channel.articulation.label(),
+            })
+        })
+        .collect();
+
+    let pattern_index_by_id: HashMap<u32, usize> = project
+        .patterns
+        .iter()
+        .enumerate()
+        .map(|(index, pattern)| (pattern.id, index))
+        .collect();
+    let pattern_name_by_id: HashMap<u32, &str> = project
+        .patterns
+        .iter()
+        .map(|pattern| (pattern.id, pattern.name.as_str()))
+        .collect();
+
     let tracks: Vec<Value> = project
         .tracks
         .iter()
         .enumerate()
         .map(|(index, track)| {
-            let scenes: Vec<Value> = track
-                .scenes
+            let clips: Vec<Value> = track
+                .clips
                 .iter()
                 .enumerate()
-                .map(|(scene_index, scene)| {
-                    scene_info(&project_path, scene_index, scene, project.bpm)
+                .map(|(clip_index, clip)| {
+                    json!({
+                        "index": clip_index,
+                        "pattern_id": clip.pattern,
+                        "pattern_index": pattern_index_by_id.get(&clip.pattern),
+                        "pattern_name": pattern_name_by_id.get(&clip.pattern).copied(),
+                        "start": clip.start,
+                        "length": clip.length,
+                        "offset": clip.offset,
+                        "muted": clip.muted,
+                    })
                 })
                 .collect();
             json!({
                 "index": index,
+                "id": track.id,
                 "name": track.name,
-                "program": track.program,
-                "volume": project_io::f32_json(track.volume),
                 "muted": track.muted,
                 "solo": track.solo,
-                "channel": track.effective_channel(index),
-                "scenes": scenes,
+                "linked_channel": track.linked_channel,
+                "clips": clips,
             })
         })
         .collect();
@@ -51,44 +160,10 @@ pub fn run(invocation: &Invocation) -> Result<Value, CliError> {
         "loop": project.loop_playback,
         "bpm": project.bpm,
         "key": project.key,
-        "tracks": tracks,
-    }))
-}
-
-fn scene_info(project_path: &Path, scene_index: usize, scene: &Scene, bpm: f64) -> Value {
-    let path = project::resolve(project_path, &scene.file);
-    let bpm = if bpm.is_finite() && bpm > 0.0 {
-        bpm
-    } else {
-        project::DEFAULT_BPM
-    };
-    let (file_exists, note_count, duration, file_error) = match midi::parse_file(&path) {
-        Ok(parsed) => (
-            true,
-            parsed.notes.len(),
-            parsed.duration_beats * 60.0 / bpm,
-            None,
-        ),
-        Err(error) => {
-            if path.exists() {
-                (true, 0, 0.0, Some(error))
-            } else {
-                (false, 0, 0.0, None)
-            }
-        }
-    };
-
-    let mut info = json!({
-        "index": scene_index,
-        "name": scene.name,
-        "file": scene.file,
-        "start": project_io::f32_json(scene.start),
-        "note_count": note_count,
         "duration": duration,
-        "file_exists": file_exists,
-    });
-    if let Some(error) = file_error {
-        info["file_error"] = Value::String(error);
-    }
-    info
+        "channels": channels,
+        "patterns": pattern_views,
+        "tracks": tracks,
+        "orphan_notes": orphan_notes,
+    }))
 }

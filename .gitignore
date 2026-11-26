@@ -3,5 +3,5 @@
 /.codegraph
 *.tmp
 /scripts/qa/artifacts/
-/.mihray.lock
+.mihray.lock
 __pycache__/

@@ -17,7 +17,7 @@ Commands:
   focus                          print X input focus window id
   backend                        print xtest|fake|warp input backend
   move X Y
-  click X Y | rclick X Y | mclick X Y
+  click X Y | rclick X Y | mclick X Y | dclick X Y
   drag X1 Y1 X2 Y2 [--steps N]   (default 18)
   key KEYSYM                     e.g. Return, Escape, space
   hotkey MOD+MOD+KEYSYM          e.g. ctrl+s, ctrl+shift+p
@@ -253,6 +253,40 @@ def button(x, y, btn=1, hold=0.06):
     xytest_button(btn, hold)
 
 
+def double_button(x, y, btn=1, hold=0.04, gap=0.06):
+    """Two presses on one input connection so the double-click lands inside egui's window."""
+    xi, yi = int(round(x)), int(round(y))
+    if xtest_motion_works():
+        xtst.XTestFakeMotionEvent(dpy, screen, xi, yi, 0)
+        flush()
+        sync()
+        xytest_button(btn, hold)
+        time.sleep(gap)
+        xytest_button(btn, hold)
+        return
+    fake = open_fake()
+    if fake is not None:
+        try:
+            fake.move_abs(xi, yi)
+            time.sleep(0.05)
+            for press in range(2):
+                fake.button(LINUX_BUTTONS.get(btn, 272), 1)
+                time.sleep(hold)
+                fake.button(LINUX_BUTTONS.get(btn, 272), 0)
+                if press == 0:
+                    time.sleep(gap)
+            time.sleep(0.05)
+            return
+        finally:
+            fake.close()
+    move(x, y)
+    x11.XWarpPointer(dpy, 0, root, 0, 0, 0, 0, xi, yi)
+    flush()
+    xytest_button(btn, hold)
+    time.sleep(gap)
+    xytest_button(btn, hold)
+
+
 def drag(x1, y1, x2, y2, steps=18, button_id=1, settle=0.05):
     if xtest_motion_works():
         move(x1, y1)
@@ -439,16 +473,30 @@ def main():
         button(*parse_coords(a, local), btn=3)
     elif cmd == "mclick":
         button(*parse_coords(a, local), btn=2)
+    elif cmd == "dclick":
+        double_button(*parse_coords(a, local), btn=1)
     elif cmd == "drag":
         if len(a) < 4:
             raise SystemExit("drag needs X1 Y1 X2 Y2")
         steps = 18
+        button_id = 1
         if "--steps" in a:
             i = a.index("--steps")
             steps = int(a[i + 1])
             a = a[:i] + a[i + 2:]
+        if "--button" in a:
+            i = a.index("--button")
+            button_id = int(a[i + 1])
+            a = a[:i] + a[i + 2:]
         ox, oy = origin() if local else (0, 0)
-        drag(ox + float(a[0]), oy + float(a[1]), ox + float(a[2]), oy + float(a[3]), steps=steps)
+        drag(
+            ox + float(a[0]),
+            oy + float(a[1]),
+            ox + float(a[2]),
+            oy + float(a[3]),
+            steps=steps,
+            button_id=button_id,
+        )
     elif cmd == "key":
         tap(a[0])
     elif cmd == "hotkey":

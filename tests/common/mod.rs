@@ -45,10 +45,26 @@ impl Drop for TempDir {
     }
 }
 
-pub fn run(dir: &Path, args: &[&str]) -> Output {
-    run_env(dir, args, &[])
+/// Run the CLI with `-p <dir>` prepended so the temp project is targeted.
+pub fn run_cli(dir: &Path, args: &[&str]) -> Output {
+    let project = dir.to_str().expect("temp dir path is utf-8");
+    let mut full: Vec<&str> = Vec::with_capacity(args.len() + 2);
+    full.push("-p");
+    full.push(project);
+    full.extend_from_slice(args);
+    Command::new(EXE)
+        .args(&full)
+        .current_dir(dir)
+        .output()
+        .expect("spawn mihray-cli")
 }
 
+/// Alias kept for tests that prefer the shorter name.
+pub fn run(dir: &Path, args: &[&str]) -> Output {
+    run_cli(dir, args)
+}
+
+/// Raw invocation: no implicit `-p`, used for env/MIHRAY_PROJECT tests.
 pub fn run_env(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(EXE);
     cmd.args(args).current_dir(dir);
@@ -58,6 +74,7 @@ pub fn run_env(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     cmd.output().expect("spawn mihray-cli")
 }
 
+/// Raw invocation with stdin, used for `--notes-file -`.
 pub fn run_stdin(dir: &Path, args: &[&str], input: &str) -> Output {
     use std::io::Write;
     let mut child = Command::new(EXE)
@@ -140,63 +157,102 @@ pub fn write_project(dir: &Path, value: &Value) {
     std::fs::write(dir.join("project.json"), text).expect("write project.json");
 }
 
-/// A single-track project whose scene file contains two notes.
-pub fn fixture_project(dir: &Path) -> Value {
-    let notes = vec![
-        mihray::midi::MidiNote {
-            key: 60,
-            velocity: 100,
-            start: 0.0,
-            length: 1.0,
-        },
-        mihray::midi::MidiNote {
-            key: 64,
-            velocity: 90,
-            start: 1.0,
-            length: 0.5,
-        },
-    ];
-    let midi_path = dir.join("midi/a.mid");
-    mihray::midi::write_notes(&midi_path, &notes, 120.0, 480).expect("write fixture midi");
-    let project = json!({
-        "soundfont": "/usr/share/soundfonts/FluidR3_GM.sf2",
+// ---------------------------------------------------------------------------
+// v2 project constructors: version, channels[], patterns[], tracks[].clips[]
+// ---------------------------------------------------------------------------
+
+pub fn empty_project() -> Value {
+    json!({
+        "version": mihray::project::PROJECT_VERSION,
+        "soundfont": mihray::project::DEFAULT_SOUNDFONT,
         "loop_playback": false,
-        "tracks": [{
-            "name": "Piano",
-            "program": 0,
-            "volume": 0.8,
-            "muted": false,
-            "scenes": [{
-                "name": "Verse",
-                "file": "midi/a.mid",
-                "start": 0.0
-            }]
-        }]
-    });
-    write_project(dir, &project);
+        "bpm": 120.0,
+        "key": "C",
+        "channels": [],
+        "patterns": [],
+        "tracks": [],
+    })
+}
+
+pub fn project_with(channels: Vec<Value>, patterns: Vec<Value>, tracks: Vec<Value>) -> Value {
+    let mut project = empty_project();
+    project["channels"] = json!(channels);
+    project["patterns"] = json!(patterns);
+    project["tracks"] = json!(tracks);
     project
 }
 
-pub fn track(name: &str, scene_name: &str, file: &str) -> Value {
+pub fn raw_channel(id: u32, name: &str, midi_channel: u8) -> Value {
     json!({
+        "id": id,
         "name": name,
+        "midi_channel": midi_channel,
         "program": 0,
         "volume": 0.8,
+        "pan": 0.0,
         "muted": false,
-        "scenes": [{
-            "name": scene_name,
-            "file": file,
-            "start": 0.0
-        }]
+        "solo": false,
+        "articulation": "sustain",
     })
 }
 
-pub fn project_with(tracks: Vec<Value>) -> Value {
+pub fn raw_pattern(id: u32, name: &str, file: &str) -> Value {
+    json!({ "id": id, "name": name, "file": file })
+}
+
+pub fn raw_clip(
+    pattern: u32,
+    start: f64,
+    length: Option<f64>,
+    offset: f64,
+    muted: bool,
+) -> Value {
     json!({
-        "soundfont": "/usr/share/soundfonts/FluidR3_GM.sf2",
-        "loop_playback": false,
-        "tracks": tracks
+        "pattern": pattern,
+        "start": start,
+        "length": length,
+        "offset": offset,
+        "muted": muted,
     })
+}
+
+pub fn raw_track(id: u32, name: &str, linked_channel: Option<u32>, clips: Vec<Value>) -> Value {
+    json!({
+        "id": id,
+        "name": name,
+        "muted": false,
+        "solo": false,
+        "linked_channel": linked_channel,
+        "clips": clips,
+    })
+}
+
+pub fn midi_note(
+    channel: u8,
+    key: u8,
+    velocity: u8,
+    start: f64,
+    length: f64,
+) -> mihray::midi::MidiNote {
+    mihray::midi::MidiNote {
+        channel,
+        key,
+        velocity,
+        start,
+        length,
+    }
+}
+
+pub fn write_midi(
+    dir: &Path,
+    file: &str,
+    notes: &[mihray::midi::MidiNote],
+    bpm: f64,
+    ppq: u16,
+) -> PathBuf {
+    let path = dir.join(file);
+    mihray::midi::write_notes(&path, notes, bpm, ppq).expect("write fixture midi");
+    path
 }
 
 pub fn write_empty_midi(path: &Path) {
@@ -204,4 +260,79 @@ pub fn write_empty_midi(path: &Path) {
         std::fs::create_dir_all(parent).expect("create midi parent");
     }
     mihray::midi::write_notes(path, &[], 120.0, 480).expect("write empty midi");
+}
+
+/// Build one note object for notes JSON.
+pub fn note(channel: u8, key: u8, velocity: u8, start: f64, length: f64) -> Value {
+    json!({
+        "key": key,
+        "velocity": velocity,
+        "start": start,
+        "length": length,
+        "channel": channel,
+    })
+}
+
+/// Build a note object that omits `channel` (requires `--channel`).
+pub fn note_without_channel(key: u8, velocity: u8, start: f64, length: f64) -> Value {
+    json!({
+        "key": key,
+        "velocity": velocity,
+        "start": start,
+        "length": length,
+    })
+}
+
+pub fn notes_json(notes: &[Value]) -> String {
+    serde_json::to_string(notes).expect("serialize notes JSON")
+}
+
+// ---------------------------------------------------------------------------
+// CLI convenience helpers
+// ---------------------------------------------------------------------------
+
+pub fn add_channel(dir: &Path, args: &[&str]) -> Value {
+    let mut full: Vec<&str> = vec!["channel", "add"];
+    full.extend_from_slice(args);
+    assert_ok(&run_cli(dir, &full))
+}
+
+pub fn add_pattern(dir: &Path, args: &[&str]) -> Value {
+    let mut full: Vec<&str> = vec!["pattern", "add"];
+    full.extend_from_slice(args);
+    assert_ok(&run_cli(dir, &full))
+}
+
+pub fn add_lane(dir: &Path, args: &[&str]) -> Value {
+    let mut full: Vec<&str> = vec!["track", "add"];
+    full.extend_from_slice(args);
+    assert_ok(&run_cli(dir, &full))
+}
+
+pub fn add_clip(dir: &Path, args: &[&str]) -> Value {
+    let mut full: Vec<&str> = vec!["clip", "add"];
+    full.extend_from_slice(args);
+    assert_ok(&run_cli(dir, &full))
+}
+
+/// A one-channel/one-pattern/one-lane project whose pattern file holds two
+/// channel-0 notes (ends at beat 1.5, i.e. 0.75 s at 120 BPM).
+pub fn fixture_project(dir: &Path) -> Value {
+    let notes = vec![
+        midi_note(0, 60, 100, 0.0, 1.0),
+        midi_note(0, 64, 90, 1.0, 0.5),
+    ];
+    write_midi(dir, "midi/a.mid", &notes, 120.0, 480);
+    let project = project_with(
+        vec![raw_channel(0, "Piano", 0)],
+        vec![raw_pattern(0, "Verse", "midi/a.mid")],
+        vec![raw_track(
+            0,
+            "Piano",
+            Some(0),
+            vec![raw_clip(0, 0.0, None, 0.0, false)],
+        )],
+    );
+    write_project(dir, &project);
+    project
 }

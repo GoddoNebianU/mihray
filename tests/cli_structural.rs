@@ -1,325 +1,457 @@
 mod common;
 
 use common::*;
-use serde_json::{json, Value};
+use serde_json::Value;
 
-fn bare_track(name: &str) -> Value {
-    json!({
-        "name": name,
-        "program": 0,
-        "volume": 0.8,
-        "muted": false,
-        "scenes": []
-    })
-}
-
-#[test]
-fn info_missing_project_reports_defaults() {
-    let dir = TempDir::new("info-missing");
-    let out = run(&dir.path, &["-p", dir.path.to_str().unwrap(), "info"]);
-    let value = assert_ok(&out);
-    assert_eq!(value["command"].as_str(), Some("info"));
-    assert_eq!(value["exists"].as_bool(), Some(false));
-    assert!(value["path"].as_str().unwrap().ends_with("project.json"));
-    assert!(value["path"].as_str().unwrap().starts_with('/'));
-    assert_eq!(
-        value["soundfont"].as_str(),
-        Some(mihray::project::DEFAULT_SOUNDFONT)
-    );
-    assert_eq!(value["loop"].as_bool(), Some(false));
-    assert_eq!(value["tracks"].as_array().map(Vec::len), Some(0));
-}
-
-#[test]
-fn info_fixture_reports_scene_details() {
-    let dir = TempDir::new("info");
-    fixture_project(&dir.path);
-    let out = run(
-        &dir.path,
-        &["-p", dir.path.to_str().unwrap(), "info"],
-    );
-    let value = assert_ok(&out);
-    assert_eq!(value["exists"].as_bool(), Some(true));
-    let tracks = value["tracks"].as_array().expect("tracks");
-    assert_eq!(tracks.len(), 1);
-    assert_eq!(tracks[0]["name"].as_str(), Some("Piano"));
-    assert_eq!(tracks[0]["index"].as_u64(), Some(0));
-    assert_eq!(tracks[0]["program"].as_u64(), Some(0));
-    let scenes = tracks[0]["scenes"].as_array().expect("scenes");
-    assert_eq!(scenes.len(), 1);
-    assert_eq!(scenes[0]["file_exists"].as_bool(), Some(true));
-    assert_eq!(scenes[0]["note_count"].as_u64(), Some(2));
-    let duration = scenes[0]["duration"].as_f64().expect("duration");
-    assert!((duration - 0.75).abs() < 0.01, "duration {duration}");
-}
-
-#[test]
-fn scene_add_creates_unique_files_and_updates_project() {
-    let dir = TempDir::new("scene-add");
-    write_project(&dir.path, &project_with(vec![bare_track("Drums")]));
-
-    let first = assert_ok(&run(
-        &dir.path,
-        &["-p", dir.path.to_str().unwrap(), "scene", "add", "--track", "0"],
-    ));
-    assert_eq!(first["command"].as_str(), Some("scene.add"));
-    assert_eq!(first["changed"].as_bool(), Some(true));
-    assert_eq!(first["scene"]["name"].as_str(), Some("Scene 1"));
-    assert_eq!(
-        first["scene"]["file"].as_str(),
-        Some("midi/track01_scene01.mid")
-    );
-    let first_midi = dir.path.join("midi/track01_scene01.mid");
-    assert!(first_midi.exists());
-    assert!(mihray::midi::parse_file(&first_midi).unwrap().notes.is_empty());
-    let project = read_project(&dir.path);
-    assert_eq!(project["tracks"][0]["scenes"].as_array().map(Vec::len), Some(1));
-
-    let second = assert_ok(&run(
-        &dir.path,
-        &["-p", dir.path.to_str().unwrap(), "scene", "add", "--track", "0"],
-    ));
-    assert_eq!(second["scene"]["name"].as_str(), Some("Scene 2"));
-    assert_eq!(
-        second["scene"]["file"].as_str(),
-        Some("midi/track01_scene02.mid")
-    );
-    assert_ne!(second["scene"]["file"], first["scene"]["file"]);
-    let project = read_project(&dir.path);
-    assert_eq!(project["tracks"][0]["scenes"].as_array().map(Vec::len), Some(2));
-}
-
-#[test]
-fn scene_add_duplicate_file_is_conflict() {
-    let dir = TempDir::new("scene-dup");
-    fixture_project(&dir.path);
-    let out = run(
-        &dir.path,
+/// Channel A + pattern P (four 1-beat notes, ends at beat 4) + lane L.
+fn duration_fixture(dir: &std::path::Path) {
+    add_channel(dir, &["--name", "A"]);
+    add_pattern(dir, &["--name", "P"]);
+    add_lane(dir, &["--name", "L"]);
+    let notes = notes_json(&[
+        note_without_channel(60, 100, 0.0, 1.0),
+        note_without_channel(62, 100, 1.0, 1.0),
+        note_without_channel(64, 100, 2.0, 1.0),
+        note_without_channel(65, 100, 3.0, 1.0),
+    ]);
+    assert_ok(&run_cli(
+        dir,
         &[
-            "-p",
-            dir.path.to_str().unwrap(),
-            "scene",
-            "add",
-            "--track",
-            "0",
-            "--file",
-            "midi/a.mid",
-        ],
-    );
-    assert_err(&out, "CONFLICT", 6);
-}
-
-#[test]
-fn scene_set_updates_fields_without_moving_file() {
-    let dir = TempDir::new("scene-set");
-    fixture_project(&dir.path);
-    let out = run(
-        &dir.path,
-        &[
-            "-p",
-            dir.path.to_str().unwrap(),
-            "scene",
+            "notes",
             "set",
-            "--track",
-            "0",
-            "--scene",
-            "0",
-            "--name",
-            "Chorus",
-            "--start",
-            "2.5",
-        ],
-    );
-    let value = assert_ok(&out);
-    assert_eq!(value["command"].as_str(), Some("scene.set"));
-    assert_eq!(value["changed"].as_bool(), Some(true));
-    assert_eq!(value["scene"]["name"].as_str(), Some("Chorus"));
-    assert_eq!(value["scene"]["start"].as_f64(), Some(2.5));
-    let project = read_project(&dir.path);
-    assert_eq!(project["tracks"][0]["scenes"][0]["name"].as_str(), Some("Chorus"));
-    assert_eq!(project["tracks"][0]["scenes"][0]["file"].as_str(), Some("midi/a.mid"));
-
-    let moved = assert_ok(&run(
-        &dir.path,
-        &[
-            "-p",
-            dir.path.to_str().unwrap(),
-            "scene",
-            "set",
-            "--track",
-            "0",
-            "--scene",
-            "0",
-            "--file",
-            "midi/elsewhere.mid",
+            "--pattern",
+            "P",
+            "--channel",
+            "A",
+            "--notes",
+            &notes,
         ],
     ));
-    assert_eq!(moved["scene"]["file"].as_str(), Some("midi/elsewhere.mid"));
-    assert!(
-        !dir.path.join("midi/elsewhere.mid").exists(),
-        "scene set must not create the file"
-    );
+}
+
+fn starts(value: &Value) -> Vec<f64> {
+    value["tracks"][0]["clips"]
+        .as_array()
+        .expect("clips")
+        .iter()
+        .map(|clip| clip["start"].as_f64().expect("start"))
+        .collect()
 }
 
 #[test]
-fn track_add_creates_default_project_and_defaults() {
-    let dir = TempDir::new("track-add");
-    let first = assert_ok(&run(
-        &dir.path,
-        &["-p", dir.path.to_str().unwrap(), "track", "add"],
-    ));
-    assert_eq!(first["command"].as_str(), Some("track.add"));
+fn info_reports_clip_fields() {
+    let dir = TempDir::new("info-clip");
+    fixture_project(&dir.path);
+
+    let value = assert_ok(&run_cli(&dir.path, &["info"]));
+    let clips = value["tracks"][0]["clips"].as_array().expect("clips");
+    assert_eq!(clips.len(), 1);
+    assert_eq!(clips[0]["index"].as_u64(), Some(0));
+    assert_eq!(clips[0]["pattern_id"].as_u64(), Some(0));
+    assert_eq!(clips[0]["pattern_index"].as_u64(), Some(0));
+    assert_eq!(clips[0]["pattern_name"].as_str(), Some("Verse"));
+    assert_eq!(clips[0]["start"].as_f64(), Some(0.0));
+    assert!(clips[0]["length"].is_null());
+    assert_eq!(clips[0]["offset"].as_f64(), Some(0.0));
+    assert_eq!(clips[0]["muted"].as_bool(), Some(false));
+    assert_eq!(value["duration"].as_f64(), Some(0.75));
+}
+
+#[test]
+fn clip_add_defaults_fields_and_allows_overlap() {
+    let dir = TempDir::new("clip-add");
+    duration_fixture(&dir.path);
+
+    let first = add_clip(&dir.path, &["--track", "L", "--pattern", "P"]);
+    assert_eq!(first["command"].as_str(), Some("clip.add"));
     assert_eq!(first["changed"].as_bool(), Some(true));
     assert_eq!(first["track"]["index"].as_u64(), Some(0));
-    assert_eq!(first["track"]["name"].as_str(), Some("Track 1"));
-    assert_eq!(first["track"]["program"].as_u64(), Some(0));
-    assert_eq!(first["track"]["volume"].as_f64(), Some(0.8));
-    assert_eq!(first["track"]["muted"].as_bool(), Some(false));
-    assert!(dir.path.join("project.json").exists());
+    assert_eq!(first["track"]["id"].as_u64(), Some(0));
+    assert_eq!(first["track"]["name"].as_str(), Some("L"));
+    assert_eq!(first["clip"]["index"].as_u64(), Some(0));
+    assert_eq!(first["clip"]["pattern_id"].as_u64(), Some(0));
+    assert_eq!(first["clip"]["start"].as_f64(), Some(0.0));
+    assert!(first["clip"]["length"].is_null());
+    assert_eq!(first["clip"]["offset"].as_f64(), Some(0.0));
+    assert_eq!(first["clip"]["muted"].as_bool(), Some(false));
 
-    let second = assert_ok(&run(
+    // Overlapping clips on the same lane are allowed.
+    let second = add_clip(
         &dir.path,
-        &["-p", dir.path.to_str().unwrap(), "track", "add"],
-    ));
-    assert_eq!(second["track"]["name"].as_str(), Some("Track 2"));
-    assert_eq!(read_project(&dir.path)["tracks"].as_array().map(Vec::len), Some(2));
+        &[
+            "--track", "L", "--pattern", "P", "--start", "2", "--length", "4", "--offset", "1",
+            "--muted", "true",
+        ],
+    );
+    assert_eq!(second["clip"]["index"].as_u64(), Some(1));
+    assert_eq!(second["clip"]["start"].as_f64(), Some(2.0));
+    assert_eq!(second["clip"]["length"].as_f64(), Some(4.0));
+    assert_eq!(second["clip"]["offset"].as_f64(), Some(1.0));
+    assert_eq!(second["clip"]["muted"].as_bool(), Some(true));
+
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    assert_eq!(info["tracks"][0]["clips"].as_array().map(Vec::len), Some(2));
+    assert_eq!(starts(&info), vec![0.0, 2.0]);
+    // Window of clip 0 is 0..4 beats; clip 1 starts at 2 with (4-1)=3 beats -> 5.
+    assert_eq!(info["duration"].as_f64(), Some(2.5));
+
+    for args in [
+        vec!["--track", "L", "--pattern", "P", "--start", "-1"],
+        vec!["--track", "L", "--pattern", "P", "--offset", "-0.5"],
+        vec!["--track", "L", "--pattern", "P", "--length", "0"],
+        vec!["--track", "L", "--pattern", "P", "--length", "-2"],
+        vec!["--track", "L", "--pattern", "P", "--length", "nope"],
+    ] {
+        let mut full = vec!["clip", "add"];
+        full.extend(args);
+        assert_err(&run_cli(&dir.path, &full), "VALIDATION", 4);
+    }
+    assert_err(
+        &run_cli(
+            &dir.path,
+            &["clip", "add", "--track", "Ghost", "--pattern", "P"],
+        ),
+        "NOT_FOUND",
+        3,
+    );
+    assert_err(
+        &run_cli(
+            &dir.path,
+            &["clip", "add", "--track", "L", "--pattern", "Ghost"],
+        ),
+        "NOT_FOUND",
+        3,
+    );
 }
 
 #[test]
-fn track_add_cap_is_validation_error() {
-    let dir = TempDir::new("track-cap");
-    let tracks: Vec<Value> = (1..=mihray::project::MAX_TRACKS)
-        .map(|n| bare_track(&format!("Track {n}")))
+fn clip_set_updates_fields_and_auto_clears_length() {
+    let dir = TempDir::new("clip-set");
+    fixture_project(&dir.path);
+
+    let value = assert_ok(&run_cli(
+        &dir.path,
+        &[
+            "clip", "set", "--track", "Piano", "--clip", "0", "--start", "3", "--offset", "1",
+            "--length", "4", "--muted", "true",
+        ],
+    ));
+    assert_eq!(value["command"].as_str(), Some("clip.set"));
+    assert_eq!(value["changed"].as_bool(), Some(true));
+    assert_eq!(value["clip"]["index"].as_u64(), Some(0));
+    assert_eq!(value["clip"]["start"].as_f64(), Some(3.0));
+    assert_eq!(value["clip"]["offset"].as_f64(), Some(1.0));
+    assert_eq!(value["clip"]["length"].as_f64(), Some(4.0));
+    assert_eq!(value["clip"]["muted"].as_bool(), Some(true));
+
+    let project = read_project(&dir.path);
+    assert_eq!(project["tracks"][0]["clips"][0]["start"].as_f64(), Some(3.0));
+    assert_eq!(project["tracks"][0]["clips"][0]["offset"].as_f64(), Some(1.0));
+    assert_eq!(project["tracks"][0]["clips"][0]["length"].as_f64(), Some(4.0));
+    assert_eq!(project["tracks"][0]["clips"][0]["muted"].as_bool(), Some(true));
+
+    let auto = assert_ok(&run_cli(
+        &dir.path,
+        &[
+            "clip", "set", "--track", "Piano", "--clip", "0", "--length", "auto",
+        ],
+    ));
+    assert!(auto["clip"]["length"].is_null());
+    assert_eq!(auto["changed"].as_bool(), Some(true));
+
+    let repeat = assert_ok(&run_cli(
+        &dir.path,
+        &[
+            "clip", "set", "--track", "Piano", "--clip", "0", "--length", "auto",
+        ],
+    ));
+    assert_eq!(repeat["changed"].as_bool(), Some(false));
+
+    add_pattern(&dir.path, &["--name", "Other"]);
+    let switched = assert_ok(&run_cli(
+        &dir.path,
+        &[
+            "clip", "set", "--track", "Piano", "--clip", "0", "--pattern", "Other",
+        ],
+    ));
+    assert_eq!(switched["clip"]["pattern_id"].as_u64(), Some(1));
+    assert_eq!(switched["changed"].as_bool(), Some(true));
+
+    for args in [
+        vec!["clip", "set", "--track", "Piano", "--clip", "0", "--start", "-1"],
+        vec!["clip", "set", "--track", "Piano", "--clip", "0", "--offset", "-1"],
+        vec!["clip", "set", "--track", "Piano", "--clip", "0", "--length", "0"],
+    ] {
+        assert_err(&run_cli(&dir.path, &args), "VALIDATION", 4);
+    }
+    assert_err(
+        &run_cli(
+            &dir.path,
+            &["clip", "set", "--track", "Piano", "--clip", "9", "--start", "1"],
+        ),
+        "NOT_FOUND",
+        3,
+    );
+}
+
+#[test]
+fn clip_delete_removes_by_index_and_keeps_patterns() {
+    let dir = TempDir::new("clip-delete");
+    add_channel(&dir.path, &["--name", "A"]);
+    add_pattern(&dir.path, &["--name", "P0"]);
+    add_pattern(&dir.path, &["--name", "P1"]);
+    add_lane(&dir.path, &["--name", "L"]);
+    add_clip(&dir.path, &["--track", "L", "--pattern", "P0"]);
+    add_clip(
+        &dir.path,
+        &["--track", "L", "--pattern", "P1", "--start", "4"],
+    );
+
+    let removed = assert_ok(&run_cli(
+        &dir.path,
+        &["clip", "delete", "--track", "L", "--clip", "0"],
+    ));
+    assert_eq!(removed["command"].as_str(), Some("clip.delete"));
+    assert_eq!(removed["changed"].as_bool(), Some(true));
+    assert_eq!(removed["clip"]["index"].as_u64(), Some(0));
+    assert_eq!(removed["clip"]["pattern_id"].as_u64(), Some(0));
+    assert_eq!(removed["clip"]["start"].as_f64(), Some(0.0));
+    assert!(removed["clip"]["length"].is_null());
+    assert_eq!(removed["clip"]["offset"].as_f64(), Some(0.0));
+    assert_eq!(removed["clip"]["muted"].as_bool(), Some(false));
+
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    let clips = info["tracks"][0]["clips"].as_array().expect("clips");
+    assert_eq!(clips.len(), 1);
+    assert_eq!(clips[0]["pattern_id"].as_u64(), Some(1));
+    assert_eq!(clips[0]["start"].as_f64(), Some(4.0));
+
+    assert_ok(&run_cli(
+        &dir.path,
+        &["clip", "delete", "--track", "L", "--clip", "0"],
+    ));
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    assert_eq!(info["tracks"][0]["clips"].as_array().map(Vec::len), Some(0));
+    assert!(dir.path.join("midi/pattern01.mid").exists());
+    assert!(dir.path.join("midi/pattern02.mid").exists());
+
+    assert_err(
+        &run_cli(
+            &dir.path,
+            &["clip", "delete", "--track", "L", "--clip", "0"],
+        ),
+        "NOT_FOUND",
+        3,
+    );
+    assert_err(
+        &run_cli(
+            &dir.path,
+            &["clip", "delete", "--track", "L", "--clip", "nope"],
+        ),
+        "NOT_FOUND",
+        3,
+    );
+}
+
+#[test]
+fn two_clips_can_share_one_pattern() {
+    let dir = TempDir::new("clip-sharing");
+    duration_fixture(&dir.path);
+    add_clip(&dir.path, &["--track", "L", "--pattern", "P"]);
+    add_clip(
+        &dir.path,
+        &["--track", "L", "--pattern", "P", "--start", "8"],
+    );
+
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    let clips = info["tracks"][0]["clips"].as_array().expect("clips");
+    assert_eq!(clips.len(), 2);
+    for clip in clips {
+        assert_eq!(clip["pattern_id"].as_u64(), Some(0));
+        assert_eq!(clip["pattern_index"].as_u64(), Some(0));
+        assert_eq!(clip["pattern_name"].as_str(), Some("P"));
+    }
+    // Second window end is 8 + 4 = 12 beats at 120 BPM = 6 s.
+    assert_eq!(info["duration"].as_f64(), Some(6.0));
+}
+
+#[test]
+fn track_and_pattern_ids_are_stable_across_deletes() {
+    let dir = TempDir::new("id-stability");
+    for name in ["A", "B", "C"] {
+        add_channel(&dir.path, &["--name", name]);
+    }
+    for name in ["P0", "P1", "P2"] {
+        add_pattern(&dir.path, &["--name", name]);
+    }
+    for name in ["L0", "L1", "L2"] {
+        add_lane(&dir.path, &["--name", name]);
+    }
+    add_clip(&dir.path, &["--track", "L2", "--pattern", "P2"]);
+
+    let removed = assert_ok(&run_cli(
+        &dir.path,
+        &["pattern", "delete", "--pattern", "P1"],
+    ));
+    assert_eq!(removed["pattern"]["id"].as_u64(), Some(1));
+    assert_eq!(removed["removed_clips"].as_u64(), Some(0));
+
+    let removed = assert_ok(&run_cli(
+        &dir.path,
+        &["track", "delete", "--track", "L1"],
+    ));
+    assert_eq!(removed["track"]["id"].as_u64(), Some(1));
+    assert_eq!(removed["removed_clips"].as_u64(), Some(0));
+
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    let pattern_ids: Vec<u64> = info["patterns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pattern| pattern["id"].as_u64().unwrap())
         .collect();
-    write_project(&dir.path, &project_with(tracks));
-    let out = run(
-        &dir.path,
-        &["-p", dir.path.to_str().unwrap(), "track", "add"],
+    let track_ids: Vec<u64> = info["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|track| track["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(pattern_ids, vec![0, 2]);
+    assert_eq!(track_ids, vec![0, 2]);
+    assert_eq!(
+        info["tracks"][1]["clips"][0]["pattern_id"].as_u64(),
+        Some(2),
+        "clips keep referencing their pattern id after other deletes"
     );
-    assert_err(&out, "VALIDATION", 4);
+
+    let new_pattern = add_pattern(&dir.path, &["--name", "New"]);
+    assert_eq!(new_pattern["pattern"]["id"].as_u64(), Some(1));
+    assert_eq!(
+        new_pattern["pattern"]["file"].as_str(),
+        Some("midi/pattern02_2.mid"),
+        "reused id avoids overwriting the kept P1 file"
+    );
+    let new_lane = add_lane(&dir.path, &["--name", "NewLane"]);
+    assert_eq!(new_lane["track"]["id"].as_u64(), Some(1));
+
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    let pattern_ids: Vec<u64> = info["patterns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pattern| pattern["id"].as_u64().unwrap())
+        .collect();
+    let track_ids: Vec<u64> = info["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|track| track["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(pattern_ids, vec![0, 2, 1]);
+    assert_eq!(track_ids, vec![0, 2, 1]);
 }
 
 #[test]
-fn track_add_index_nine_restricts_program() {
-    let dir = TempDir::new("track-nine");
-    let tracks: Vec<Value> = (1..=9).map(|n| bare_track(&format!("Track {n}"))).collect();
-    write_project(&dir.path, &project_with(tracks));
+fn info_duration_is_max_clip_window_end_in_seconds() {
+    let dir = TempDir::new("info-duration");
+    duration_fixture(&dir.path);
 
-    let bad = run(
+    add_clip(&dir.path, &["--track", "L", "--pattern", "P"]);
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    assert_eq!(info["duration"].as_f64(), Some(2.0));
+
+    // 2 + (min(1+1, 4) - 1) = 3 beats, still below the auto clip end (4).
+    add_clip(
         &dir.path,
         &[
-            "-p",
-            dir.path.to_str().unwrap(),
-            "track",
-            "add",
-            "--program",
-            "20",
+            "--track", "L", "--pattern", "P", "--start", "2", "--offset", "1", "--length", "1",
         ],
     );
-    assert_err(&bad, "VALIDATION", 4);
-    assert_eq!(
-        read_project(&dir.path)["tracks"].as_array().map(Vec::len),
-        Some(9),
-        "failed add must not mutate project"
-    );
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    assert_eq!(info["duration"].as_f64(), Some(2.0));
 
-    let good = assert_ok(&run(
+    // 10 + (4 - 2) = 12 beats at 120 BPM = 6 s.
+    add_clip(
         &dir.path,
         &[
-            "-p",
-            dir.path.to_str().unwrap(),
-            "track",
-            "add",
-            "--program",
-            "5",
+            "--track", "L", "--pattern", "P", "--start", "10", "--offset", "2",
         ],
+    );
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    assert_eq!(info["duration"].as_f64(), Some(6.0));
+
+    assert_ok(&run_cli(
+        &dir.path,
+        &["project", "set", "--bpm", "60"],
     ));
-    assert_eq!(good["track"]["index"].as_u64(), Some(9));
-    assert_eq!(good["track"]["program"].as_u64(), Some(5));
-}
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    assert_eq!(info["duration"].as_f64(), Some(12.0));
 
-#[test]
-fn track_set_updates_and_preserves_other_fields() {
-    let dir = TempDir::new("track-set");
-    fixture_project(&dir.path);
-    let out = run(
+    // Offset beyond the pattern length is an empty window and adds nothing.
+    add_clip(
         &dir.path,
         &[
-            "-p",
-            dir.path.to_str().unwrap(),
-            "track",
-            "set",
-            "--track",
-            "0",
-            "--name",
-            "Lead",
-            "--program",
-            "40",
-            "--volume",
-            "0.5",
-            "--muted",
-            "true",
+            "--track", "L", "--pattern", "P", "--start", "100", "--offset", "99",
         ],
     );
-    let value = assert_ok(&out);
-    assert_eq!(value["changed"].as_bool(), Some(true));
-    assert_eq!(value["track"]["name"].as_str(), Some("Lead"));
-    assert_eq!(value["track"]["program"].as_u64(), Some(40));
-    assert_eq!(value["track"]["volume"].as_f64(), Some(0.5));
-    assert_eq!(value["track"]["muted"].as_bool(), Some(true));
-    let project = read_project(&dir.path);
-    assert_eq!(project["tracks"][0]["scenes"].as_array().map(Vec::len), Some(1));
-}
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    assert_eq!(info["duration"].as_f64(), Some(12.0));
 
-#[test]
-fn project_set_loop_updates_project() {
-    let dir = TempDir::new("project-set");
-    fixture_project(&dir.path);
-    let out = run(
+    // A long length is clamped to the pattern's natural 4-beat length:
+    // 20 + 4 = 24 beats at 60 BPM = 24 s.
+    add_clip(
         &dir.path,
         &[
-            "-p",
-            dir.path.to_str().unwrap(),
-            "project",
-            "set",
-            "--loop",
-            "true",
+            "--track", "L", "--pattern", "P", "--start", "20", "--length", "100",
         ],
     );
-    let value = assert_ok(&out);
-    assert_eq!(value["command"].as_str(), Some("project.set"));
-    assert_eq!(value["changed"].as_bool(), Some(true));
-    assert_eq!(value["loop"].as_bool(), Some(true));
-    let project = read_project(&dir.path);
-    assert_eq!(project["loop_playback"].as_bool(), Some(true));
-    assert_eq!(
-        project["soundfont"].as_str(),
-        Some(mihray::project::DEFAULT_SOUNDFONT)
-    );
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    assert_eq!(info["duration"].as_f64(), Some(24.0));
+
+    assert_ok(&run_cli(
+        &dir.path,
+        &["project", "set", "--bpm", "120"],
+    ));
+    let info = assert_ok(&run_cli(&dir.path, &["info"]));
+    assert_eq!(info["duration"].as_f64(), Some(12.0));
 }
 
 #[test]
 fn help_exits_zero_and_mentions_every_command() {
     let dir = TempDir::new("help");
-    let out = run(&dir.path, &["--help"]);
+    let out = run_env(&dir.path, &["--help"], &[]);
     assert!(out.status.success(), "help must exit 0");
     assert!(out.stderr.is_empty());
     let text = stdout_text(&out);
     for needle in [
         "info",
         "schema",
+        "channel add",
+        "channel set",
+        "channel delete",
+        "pattern add",
+        "pattern set",
+        "pattern delete",
+        "track add",
+        "track set",
+        "track delete",
+        "clip add",
+        "clip set",
+        "clip delete",
         "notes get",
         "notes set",
         "notes add",
         "notes transpose",
         "notes clear",
-        "scene add",
-        "scene set",
-        "track add",
-        "track set",
         "project set",
-        "--track",
-        "--scene",
+        "export",
+        "score check",
+        "score apply",
+        "score render",
+        "--pattern",
+        "--channel",
+        "--clip",
+        "--linked-channel",
         "--notes",
         "--notes-file",
         "@name",
@@ -334,21 +466,30 @@ fn help_exits_zero_and_mentions_every_command() {
 #[test]
 fn version_prints_expected_string() {
     let dir = TempDir::new("version");
-    let out = run(&dir.path, &["--version"]);
+    let out = run_env(&dir.path, &["--version"], &[]);
     assert!(out.status.success());
     assert!(out.stderr.is_empty());
     assert_eq!(stdout_text(&out).trim(), "mihray-cli 0.1.0");
 }
 
 #[test]
-fn schema_is_valid_json_describing_contract() {
+fn schema_describes_the_v2_contract() {
     let dir = TempDir::new("schema");
-    let value = assert_ok(&run(&dir.path, &["schema"]));
+    let value = assert_ok(&run_cli(&dir.path, &["schema"]));
     assert_eq!(value["command"].as_str(), Some("schema"));
+    assert!(value["model"].is_object());
     assert!(value["notes"]["item"].is_object());
+    assert_eq!(value["notes"]["units"].as_str(), Some("beats (quarter notes)"));
+    assert!(value["notes"]["channel_scoping"].is_string());
     assert!(value["notes"]["container"].is_array());
     assert!(value["selectors"].is_object());
+    assert_eq!(value["selectors"]["clip"].as_str(), Some("clip selection is an index within its track only"));
+    assert!(value["articulation"]["values"].is_array());
     assert!(value["commands"].is_object());
+    assert!(value["commands"]["channel add"].is_string());
+    assert!(value["commands"]["pattern add"].is_string());
+    assert!(value["commands"]["clip add"].is_string());
+    assert!(value["commands"]["score apply"].is_string());
     assert!(value["env"].is_object());
     let exits = &value["exit_codes"];
     assert_eq!(exits["USAGE"].as_i64(), Some(2));
@@ -364,14 +505,17 @@ fn schema_is_valid_json_describing_contract() {
 fn project_flag_accepts_directory_and_placement_anywhere() {
     let dir = TempDir::new("project-dir");
     fixture_project(&dir.path);
-    let value = assert_ok(&run(
-        &dir.path,
-        &["info", "-p", dir.path.to_str().unwrap()],
-    ));
+    let path = dir.path.to_str().unwrap();
+
+    let value = assert_ok(&run_env(&dir.path, &["info", "-p", path], &[]));
     assert_eq!(value["exists"].as_bool(), Some(true));
 
-    let joined = format!("--project={}", dir.path.to_str().unwrap());
-    let value = assert_ok(&run(&dir.path, &[joined.as_str(), "info"]));
+    let joined = format!("--project={path}");
+    let value = assert_ok(&run_env(&dir.path, &[joined.as_str(), "info"], &[]));
+    assert_eq!(value["exists"].as_bool(), Some(true));
+
+    let joined = format!("-p={path}");
+    let value = assert_ok(&run_env(&dir.path, &[joined.as_str(), "info"], &[]));
     assert_eq!(value["exists"].as_bool(), Some(true));
 }
 
@@ -388,10 +532,5 @@ fn mihray_project_env_is_used_when_flag_absent() {
     );
     let value = assert_ok(&out);
     assert_eq!(value["exists"].as_bool(), Some(true));
-    assert!(
-        value["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("project.json")
-    );
+    assert!(value["path"].as_str().unwrap().ends_with("project.json"));
 }

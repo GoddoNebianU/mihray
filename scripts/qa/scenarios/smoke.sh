@@ -13,7 +13,7 @@ sleep 1
 
 bash "$QA_DIR/shot.sh" "$OUTDIR/00-initial.png" "$OUTDIR/state.env"
 
-python3 "$QA_DIR/xin.py" click 22 12
+python3 "$QA_DIR/xin.py" click 14 33
 sleep 0.8
 
 bash "$QA_DIR/shot.sh" "$OUTDIR/01-playing.png" "$OUTDIR/state.env"

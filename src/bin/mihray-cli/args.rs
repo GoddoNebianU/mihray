@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::error::CliError;
 use crate::values;
 
-pub use crate::values::{opt_bool, opt_f32, opt_f64, opt_i32, opt_i64};
+pub use crate::values::{opt_bool, opt_f64, opt_i32, opt_i64};
 
 pub const VERSION_LINE: &str = "mihray-cli 0.1.0";
 
@@ -11,17 +11,23 @@ pub const VERSION_LINE: &str = "mihray-cli 0.1.0";
 pub enum Command {
     Info,
     Schema,
+    ChannelAdd,
+    ChannelSet,
+    ChannelDelete,
+    PatternAdd,
+    PatternSet,
+    PatternDelete,
+    TrackAdd,
+    TrackSet,
+    TrackDelete,
+    ClipAdd,
+    ClipSet,
+    ClipDelete,
     NotesGet,
     NotesSet,
     NotesAdd,
     NotesTranspose,
     NotesClear,
-    SceneAdd,
-    SceneSet,
-    SceneDelete,
-    TrackAdd,
-    TrackSet,
-    TrackDelete,
     ProjectSet,
     Export,
     ScoreCheck,
@@ -34,17 +40,23 @@ impl Command {
         match self {
             Self::Info => "info",
             Self::Schema => "schema",
+            Self::ChannelAdd => "channel.add",
+            Self::ChannelSet => "channel.set",
+            Self::ChannelDelete => "channel.delete",
+            Self::PatternAdd => "pattern.add",
+            Self::PatternSet => "pattern.set",
+            Self::PatternDelete => "pattern.delete",
+            Self::TrackAdd => "track.add",
+            Self::TrackSet => "track.set",
+            Self::TrackDelete => "track.delete",
+            Self::ClipAdd => "clip.add",
+            Self::ClipSet => "clip.set",
+            Self::ClipDelete => "clip.delete",
             Self::NotesGet => "notes.get",
             Self::NotesSet => "notes.set",
             Self::NotesAdd => "notes.add",
             Self::NotesTranspose => "notes.transpose",
             Self::NotesClear => "notes.clear",
-            Self::SceneAdd => "scene.add",
-            Self::SceneSet => "scene.set",
-            Self::SceneDelete => "scene.delete",
-            Self::TrackAdd => "track.add",
-            Self::TrackSet => "track.set",
-            Self::TrackDelete => "track.delete",
             Self::ProjectSet => "project.set",
             Self::Export => "export",
             Self::ScoreCheck => "score.check",
@@ -56,21 +68,54 @@ impl Command {
     fn allowed_options(self) -> &'static [&'static str] {
         match self {
             Self::Info | Self::Schema => &[],
-            Self::NotesGet | Self::NotesClear => &["track", "scene"],
-            Self::NotesSet | Self::NotesAdd => {
-                &["track", "scene", "notes", "notes-file", "ppq"]
-            }
-            Self::NotesTranspose => &["track", "scene", "semitones"],
-            Self::SceneAdd => &["track", "name", "file", "start"],
-            Self::SceneSet => &["track", "scene", "name", "file", "start"],
-            Self::SceneDelete => &["track", "scene"],
-            Self::TrackAdd => &["name", "program", "volume", "muted", "solo"],
-            Self::TrackSet => &["track", "name", "program", "volume", "muted", "solo"],
+            Self::ChannelAdd => &[
+                "name",
+                "midi-channel",
+                "program",
+                "volume",
+                "pan",
+                "muted",
+                "solo",
+                "articulation",
+            ],
+            Self::ChannelSet => &[
+                "channel",
+                "name",
+                "midi-channel",
+                "program",
+                "volume",
+                "pan",
+                "muted",
+                "solo",
+                "articulation",
+            ],
+            Self::ChannelDelete => &["channel"],
+            Self::PatternAdd => &["name", "file"],
+            Self::PatternSet => &["pattern", "name", "file"],
+            Self::PatternDelete => &["pattern"],
+            Self::TrackAdd => &["name", "muted", "solo", "linked-channel"],
+            Self::TrackSet => &["track", "name", "muted", "solo", "linked-channel"],
             Self::TrackDelete => &["track"],
+            Self::ClipAdd => &["track", "pattern", "start", "length", "offset", "muted"],
+            Self::ClipSet => &[
+                "track",
+                "clip",
+                "pattern",
+                "start",
+                "length",
+                "offset",
+                "muted",
+            ],
+            Self::ClipDelete => &["track", "clip"],
+            Self::NotesGet | Self::NotesClear => &["pattern", "channel"],
+            Self::NotesSet | Self::NotesAdd => {
+                &["pattern", "channel", "notes", "notes-file", "ppq"]
+            }
+            Self::NotesTranspose => &["pattern", "channel", "semitones"],
             Self::ProjectSet => &["loop", "soundfont", "bpm", "key"],
             Self::Export => &["output", "format", "start", "end", "sample-rate"],
             Self::ScoreCheck => &["input", "lenient"],
-            Self::ScoreApply => &["input", "track", "scene", "part", "lenient"],
+            Self::ScoreApply => &["pattern", "channel", "input", "part", "lenient"],
             Self::ScoreRender => &["input", "output", "lenient", "velocity"],
         }
     }
@@ -115,9 +160,28 @@ pub enum Parsed {
 }
 
 pub fn parse(argv: &[String]) -> Result<Parsed, CliError> {
-    let mut project = None;
+    // `--help` / `--version` win over any other error. Scan up to the `--`
+    // terminator so literal positionals after it are not misread.
     let mut help = false;
     let mut version = false;
+    for token in argv {
+        if token == "--" {
+            break;
+        }
+        if token == "-h" || token == "--help" {
+            help = true;
+        } else if token == "-V" || token == "--version" {
+            version = true;
+        }
+    }
+    if help {
+        return Ok(Parsed::Help);
+    }
+    if version {
+        return Ok(Parsed::Version);
+    }
+
+    let mut project = None;
     let mut words: Vec<String> = Vec::new();
     let mut options: HashMap<String, String> = HashMap::new();
     let mut deferred: Option<CliError> = None;
@@ -129,17 +193,16 @@ pub fn parse(argv: &[String]) -> Result<Parsed, CliError> {
             words.extend(argv[index + 1..].iter().cloned());
             break;
         }
-        if token == "-h" || token == "--help" {
-            help = true;
-        } else if token == "-V" || token == "--version" {
-            version = true;
-        } else if token == "-p" || token == "--project" {
+        if token == "-p" || token == "--project" {
             match argv.get(index + 1) {
                 Some(value) => {
                     project = Some(value.clone());
                     index += 1;
                 }
-                None => set_once(&mut deferred, CliError::usage("option --project requires a value")),
+                None => set_once(
+                    &mut deferred,
+                    CliError::usage("option --project requires a value"),
+                ),
             }
         } else if let Some(value) = token.strip_prefix("--project=") {
             project = Some(value.to_owned());
@@ -174,12 +237,6 @@ pub fn parse(argv: &[String]) -> Result<Parsed, CliError> {
         index += 1;
     }
 
-    if help {
-        return Ok(Parsed::Help);
-    }
-    if version {
-        return Ok(Parsed::Version);
-    }
     if let Some(error) = deferred {
         return Err(error);
     }
@@ -218,33 +275,67 @@ fn resolve_command(words: &[String]) -> Result<Command, CliError> {
             expect_len(words, 1)?;
             Command::Schema
         }
-        "notes" => resolve_two(words, "notes", &[
-            ("get", Command::NotesGet),
-            ("set", Command::NotesSet),
-            ("add", Command::NotesAdd),
-            ("transpose", Command::NotesTranspose),
-            ("clear", Command::NotesClear),
-        ])?,
-        "scene" => resolve_two(words, "scene", &[
-            ("add", Command::SceneAdd),
-            ("set", Command::SceneSet),
-            ("delete", Command::SceneDelete),
-        ])?,
-        "track" => resolve_two(words, "track", &[
-            ("add", Command::TrackAdd),
-            ("set", Command::TrackSet),
-            ("delete", Command::TrackDelete),
-        ])?,
-        "project" => resolve_two(words, "project", &[("set", Command::ProjectSet)])?,
         "export" => {
             expect_len(words, 1)?;
             Command::Export
         }
-        "score" => resolve_two(words, "score", &[
-            ("check", Command::ScoreCheck),
-            ("apply", Command::ScoreApply),
-            ("render", Command::ScoreRender),
-        ])?,
+        "channel" => resolve_two(
+            words,
+            "channel",
+            &[
+                ("add", Command::ChannelAdd),
+                ("set", Command::ChannelSet),
+                ("delete", Command::ChannelDelete),
+            ],
+        )?,
+        "pattern" => resolve_two(
+            words,
+            "pattern",
+            &[
+                ("add", Command::PatternAdd),
+                ("set", Command::PatternSet),
+                ("delete", Command::PatternDelete),
+            ],
+        )?,
+        "track" => resolve_two(
+            words,
+            "track",
+            &[
+                ("add", Command::TrackAdd),
+                ("set", Command::TrackSet),
+                ("delete", Command::TrackDelete),
+            ],
+        )?,
+        "clip" => resolve_two(
+            words,
+            "clip",
+            &[
+                ("add", Command::ClipAdd),
+                ("set", Command::ClipSet),
+                ("delete", Command::ClipDelete),
+            ],
+        )?,
+        "notes" => resolve_two(
+            words,
+            "notes",
+            &[
+                ("get", Command::NotesGet),
+                ("set", Command::NotesSet),
+                ("add", Command::NotesAdd),
+                ("transpose", Command::NotesTranspose),
+                ("clear", Command::NotesClear),
+            ],
+        )?,
+        "project" => resolve_two(words, "project", &[("set", Command::ProjectSet)])?,
+        "score" => resolve_two(
+            words,
+            "score",
+            &[
+                ("check", Command::ScoreCheck),
+                ("apply", Command::ScoreApply),
+                ("render", Command::ScoreRender),
+            ],
+        )?,
         other => return Err(CliError::usage(format!("unknown command {other:?}"))),
     };
     Ok(command)
@@ -294,5 +385,3 @@ fn validate_options(command: Command, opts: &Opts) -> Result<(), CliError> {
     }
     Ok(())
 }
-
-

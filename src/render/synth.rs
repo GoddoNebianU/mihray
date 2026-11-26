@@ -177,11 +177,13 @@ pub(super) fn render_to_wav(plan: &Plan, output: &Path) -> Result<u64, String> {
     let mut writer = BufWriter::new(file);
     write_wav_header(&mut writer, plan.sample_rate, data_len)?;
 
-    for track in plan.tracks.iter().take(16) {
-        let channel = usize::from(track.channel.min(15));
-        synth.program(channel, track.program.min(127));
-        let volume = (track.volume.clamp(0.0, 1.0) * 127.0).round() as u8;
+    for settings in plan.channels.iter().take(16) {
+        let channel = usize::from(settings.midi_channel.min(15));
+        synth.program(channel, settings.program.min(127));
+        let volume = (settings.volume.clamp(0.0, 1.0) * 127.0).round() as u8;
         synth.cc(channel, 7, volume);
+        let pan = ((settings.pan.clamp(-1.0, 1.0) + 1.0) * 0.5 * 127.0).round() as u8;
+        synth.cc(channel, 10, pan);
     }
 
     let sample_rate = f64::from(plan.sample_rate);
@@ -198,9 +200,7 @@ pub(super) fn render_to_wav(plan: &Plan, output: &Path) -> Result<u64, String> {
         let limit = block_end.min(plan.end);
         while next_event < plan.events.len() && plan.events[next_event].time < limit {
             let scheduled = &plan.events[next_event];
-            if let Some(track) = plan.tracks.get(scheduled.track) {
-                synth.dispatch(usize::from(track.channel.min(15)), &scheduled.event);
-            }
+            synth.dispatch(usize::from(scheduled.channel.min(15)), &scheduled.event);
             next_event += 1;
         }
         synth.render(frames, &mut left[..frames], &mut right[..frames]);

@@ -65,22 +65,59 @@ def main(root: str) -> None:
     write(os.path.join(root, "midi", "b.mid"), smf(b))
 
     project = {
+        "version": 2,
         "soundfont": "/usr/share/soundfonts/FluidR3_GM.sf2",
         "loop_playback": False,
-        "tracks": [
+        "bpm": 120.0,
+        "key": "C",
+        "channels": [
             {
+                "id": 0,
                 "name": "Piano",
+                "midi_channel": 0,
                 "program": 0,
                 "volume": 0.8,
+                "pan": 0.0,
                 "muted": False,
-                "scenes": [{"name": "verse", "file": "midi/a.mid", "start": 0.0}],
+                "solo": False,
+                "articulation": "sustain",
             },
             {
+                "id": 1,
                 "name": "Bass",
+                "midi_channel": 1,
                 "program": 32,
                 "volume": 0.7,
+                "pan": 0.0,
                 "muted": False,
-                "scenes": [{"name": "bassline", "file": "midi/b.mid", "start": 3.0}],
+                "solo": False,
+                "articulation": "sustain",
+            },
+        ],
+        "patterns": [
+            {"id": 0, "name": "verse", "file": "midi/a.mid"},
+            {"id": 1, "name": "bassline", "file": "midi/b.mid"},
+        ],
+        "tracks": [
+            {
+                "id": 0,
+                "name": "Piano",
+                "muted": False,
+                "solo": False,
+                "linked_channel": 0,
+                "clips": [
+                    {"pattern": 0, "start": 0.0, "length": None, "offset": 0.0, "muted": False}
+                ],
+            },
+            {
+                "id": 1,
+                "name": "Bass",
+                "muted": False,
+                "solo": False,
+                "linked_channel": 1,
+                "clips": [
+                    {"pattern": 1, "start": 6.0, "length": None, "offset": 0.0, "muted": False}
+                ],
             },
         ],
     }

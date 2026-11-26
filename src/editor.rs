@@ -6,13 +6,16 @@
 //! 撤销不变量：任何会修改音符列表/速度/PPQ 的操作，都必须先记录一份 `Snapshot`；
 //! 拖动类操作在手势开始时保存快照，松开指针时若确实产生过修改才压入历史（一次手势 = 一步撤销）。
 
+use crate::history::HistoryClock;
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, FontId, Key, Modifiers, PointerButton, Pos2, Rect,
     Sense, Stroke, StrokeKind, Vec2,
 };
 use mihray::midi::MidiNote;
+use mihray::project::Articulation;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 // ---- 常量与配色 ------------------------------------------------------------
 
@@ -74,6 +77,29 @@ const BEAT_LINE: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 
 const BAR_LINE: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 38);
 const NOTE_BORDER: Color32 = Color32::from_rgb(12, 12, 16);
 
+/// 按 MIDI 通道固定分配的 16 色调色板。同一通道的音符永远同色。
+const CHANNEL_PALETTE: [Color32; 16] = [
+    Color32::from_rgb(0x7a, 0x9c, 0xff),
+    Color32::from_rgb(0xff, 0x8a, 0x5c),
+    Color32::from_rgb(0x6d, 0xd4, 0x8a),
+    Color32::from_rgb(0xe0, 0x6c, 0xc8),
+    Color32::from_rgb(0xff, 0xd1, 0x66),
+    Color32::from_rgb(0x59, 0xc9, 0xd6),
+    Color32::from_rgb(0xff, 0x7b, 0x8f),
+    Color32::from_rgb(0xa6, 0x8b, 0xff),
+    Color32::from_rgb(0x8f, 0xc7, 0xff),
+    Color32::from_rgb(0xff, 0xa6, 0x4d),
+    Color32::from_rgb(0x9d, 0xe0, 0x6b),
+    Color32::from_rgb(0xef, 0x8f, 0xb8),
+    Color32::from_rgb(0x58, 0xd1, 0xa8),
+    Color32::from_rgb(0xc9, 0x9b, 0x6a),
+    Color32::from_rgb(0x86, 0xa8, 0xff),
+    Color32::from_rgb(0xd0, 0xd0, 0xe0),
+];
+
+/// 非活动通道的音符淡出系数，让当前编辑通道保持醒目。
+const INACTIVE_CHANNEL_DIM: f32 = 0.32;
+
 const SNAP_OPTIONS: [(&str, f64); 7] = [
     ("无", 0.0),
     ("1/32", 0.125),
@@ -97,20 +123,34 @@ struct Snapshot {
 }
 
 /// 音符列表的撤销/重做快照。只保存整份快照，避免记录增量。
-#[derive(Debug, Default)]
+/// 每项携带共享单调时钟分配的序号，供应用级撤销栈统一排序。
+#[derive(Debug)]
 struct History {
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
+    clock: Rc<HistoryClock>,
+    undo: Vec<(u64, Snapshot)>,
+    redo: Vec<(u64, Snapshot)>,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl History {
     fn new() -> Self {
-        Self::default()
+        Self {
+            clock: Rc::new(HistoryClock::new()),
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
     }
 
     /// 在修改音符之前调用：压入旧快照，丢弃最旧的一项，并清空重做栈。
     fn record(&mut self, snapshot: Snapshot) {
-        self.undo.push(snapshot);
+        let seq = self.clock.next();
+        self.clock.mark_editor_write();
+        self.undo.push((seq, snapshot));
         if self.undo.len() > HISTORY_LIMIT {
             self.undo.remove(0);
         }
@@ -119,8 +159,8 @@ impl History {
 
     /// 撤销：返回上一个快照，并把当前状态放入重做栈。
     fn undo(&mut self, current: Snapshot) -> Option<Snapshot> {
-        let snapshot = self.undo.pop()?;
-        self.redo.push(current);
+        let (seq, snapshot) = self.undo.pop()?;
+        self.redo.push((seq, current));
         if self.redo.len() > HISTORY_LIMIT {
             self.redo.remove(0);
         }
@@ -129,12 +169,31 @@ impl History {
 
     /// 重做：返回下一个快照，并把当前状态放回撤销栈（不清空重做栈）。
     fn redo(&mut self, current: Snapshot) -> Option<Snapshot> {
-        let snapshot = self.redo.pop()?;
-        self.undo.push(current);
+        let (seq, snapshot) = self.redo.pop()?;
+        self.undo.push((seq, current));
         if self.undo.len() > HISTORY_LIMIT {
             self.undo.remove(0);
         }
         Some(snapshot)
+    }
+
+    /// 撤销栈顶序号；为空时返回 `None`。
+    fn top_undo_seq(&self) -> Option<u64> {
+        self.undo.last().map(|(seq, _)| *seq)
+    }
+
+    /// 重做栈顶序号；为空时返回 `None`。
+    fn top_redo_seq(&self) -> Option<u64> {
+        self.redo.last().map(|(seq, _)| *seq)
+    }
+
+    fn clear_redo(&mut self) {
+        self.redo.clear();
+    }
+
+    fn clear_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
     }
 }
 
@@ -169,6 +228,20 @@ pub struct EditorAction {
     pub play: bool,
     /// 本帧累积的试听事件，由主程序转发给音频回调。
     pub previews: Vec<PreviewNote>,
+    /// 用户在卷帘内修改了活动通道的发音法；主程序负责持久化。
+    pub articulation: Option<(u8, Articulation)>,
+    /// 请求应用级撤销；由主程序统一分发，避免与全局快捷键重复触发。
+    pub undo: bool,
+    /// 请求应用级重做；由主程序统一分发，避免与全局快捷键重复触发。
+    pub redo: bool,
+}
+
+/// 卷帘工具栏可切换的 MIDI 通道描述。由主程序注入。
+#[derive(Debug, Clone)]
+pub struct EditorChannel {
+    pub midi_channel: u8,
+    pub name: String,
+    pub articulation: Articulation,
 }
 
 // ---- 工具与手势 ------------------------------------------------------------
@@ -253,6 +326,7 @@ enum Gesture {
         last_cell: i64,
     },
     Delete,
+    Erase,
     Slice {
         beat: f64,
     },
@@ -333,6 +407,8 @@ struct PointerFrame {
     primary_released: bool,
     primary_down: bool,
     secondary_pressed: bool,
+    secondary_down: bool,
+    secondary_released: bool,
     middle_pressed: bool,
     middle_released: bool,
     middle_down: bool,
@@ -346,12 +422,15 @@ struct PointerFrame {
 // ---- 编辑器状态 ------------------------------------------------------------
 
 pub struct EditorState {
-    pub track: usize,
-    pub scene: usize,
+    pub pattern_id: u32,
     pub name: String,
     pub notes: Vec<MidiNote>,
     pub bpm: f64,
     pub ppq: u16,
+    /// 新建音符落到的 MIDI 通道 0..=15。
+    pub selected_channel: u8,
+    /// 主程序注入的通道列表；为空时工具栏不显示通道选择器。
+    pub channels: Vec<EditorChannel>,
     /// 当前/最后选中的音符，镜像 `selection` 的最后一个元素。
     pub selected: Option<usize>,
     pub pixels_per_beat: f32,
@@ -375,7 +454,7 @@ pub struct EditorState {
     gesture_dirty: bool,
     /// 最近一次触碰/创建的音符长度，绘制新音符时沿用。
     last_length: f64,
-    scene_last_key: u8,
+    last_key: u8,
     key_flash: Option<(u8, f64)>,
     props: Option<NoteProps>,
     /// 待主程序取走的试听事件（每帧结束时排空）。
@@ -384,14 +463,16 @@ pub struct EditorState {
     last_preview: Option<(u8, f64)>,
 
     history: History,
+    /// 应用级撤销/重做是否可用；每帧由主程序注入，涵盖工程快照历史。
+    undo_available: bool,
+    redo_available: bool,
     color: Color32,
     source: Option<PathBuf>,
 }
 
 impl EditorState {
     pub fn new(
-        track: usize,
-        scene: usize,
+        pattern_id: u32,
         name: String,
         color: Color32,
         notes: Vec<MidiNote>,
@@ -399,12 +480,13 @@ impl EditorState {
         ppq: u16,
     ) -> Self {
         Self {
-            track,
-            scene,
+            pattern_id,
             name,
             notes,
             bpm,
             ppq,
+            selected_channel: 0,
+            channels: Vec::new(),
             selected: None,
             pixels_per_beat: DEFAULT_PPB,
             snap: 0.25,
@@ -421,12 +503,14 @@ impl EditorState {
             gesture_snapshot: None,
             gesture_dirty: false,
             last_length: 0.0,
-            scene_last_key: 60,
+            last_key: 60,
             key_flash: None,
             props: None,
             preview_queue: Vec::new(),
             last_preview: None,
             history: History::new(),
+            undo_available: false,
+            redo_available: false,
             color,
             source: None,
         }
@@ -440,8 +524,94 @@ impl EditorState {
         self.source.as_deref()
     }
 
+    #[allow(dead_code)]
+    pub fn set_channels(&mut self, channels: Vec<EditorChannel>) {
+        self.channels = channels;
+    }
+
+    fn active_channel(&self) -> Option<&EditorChannel> {
+        self.channels
+            .iter()
+            .find(|channel| channel.midi_channel == self.selected_channel)
+    }
+
+    /// 更新活动通道的发音法；值确实变化时返回 (midi_channel, 新值)。
+    fn apply_articulation_change(
+        &mut self,
+        articulation: Articulation,
+    ) -> Option<(u8, Articulation)> {
+        let index = self
+            .channels
+            .iter()
+            .position(|channel| channel.midi_channel == self.selected_channel)?;
+        if self.channels[index].articulation == articulation {
+            return None;
+        }
+        self.channels[index].articulation = articulation;
+        Some((self.selected_channel, articulation))
+    }
+
     pub fn is_dragging(&self) -> bool {
         self.gesture.is_some()
+    }
+
+    // ---- Edit 菜单公开入口（供主程序转发，不改变原有行为） ----------------
+
+    /// Edit → Undo；返回音符/PPQ 是否变化。
+    pub fn menu_undo(&mut self) -> bool {
+        self.undo()
+    }
+
+    /// Edit → Redo；返回音符/PPQ 是否变化。
+    pub fn menu_redo(&mut self) -> bool {
+        self.redo()
+    }
+
+    /// Edit → Select All；只改变选择，不改变音符内容。
+    pub fn menu_select_all(&mut self) -> bool {
+        self.select_all();
+        false
+    }
+
+    /// Edit → Delete；返回是否真的删除了音符。
+    pub fn menu_delete(&mut self) -> bool {
+        self.delete_selection()
+    }
+
+    /// 注入应用级共享时钟，使音符历史与工程快照历史共享单调序号。
+    pub fn set_clock(&mut self, clock: Rc<HistoryClock>) {
+        self.history.clock = clock;
+    }
+
+    /// 注入应用级撤销/重做可用状态（包含工程快照历史）。
+    pub fn set_undo_availability(&mut self, can_undo: bool, can_redo: bool) {
+        self.undo_available = can_undo;
+        self.redo_available = can_redo;
+    }
+
+    /// 撤销栈顶序号；供应用级撤销栈比较排序。
+    pub fn top_undo_seq(&self) -> Option<u64> {
+        self.history.top_undo_seq()
+    }
+
+    /// 重做栈顶序号；供应用级撤销栈比较排序。
+    pub fn top_redo_seq(&self) -> Option<u64> {
+        self.history.top_redo_seq()
+    }
+
+    /// 清空重做栈；应用级重做被外部步骤覆盖时调用。
+    pub fn clear_redo(&mut self) {
+        self.history.clear_redo();
+    }
+
+    /// 清空全部音符历史；切换文件或关闭工程时调用。
+    pub fn clear_history(&mut self) {
+        self.history.clear_history();
+    }
+
+    /// 手势或音符属性窗口占用输入时，应用级快捷键应让路。
+    pub fn blocks_shortcuts(&self) -> bool {
+        self.gesture.is_some() || self.props.is_some()
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -475,11 +645,10 @@ impl EditorState {
         true
     }
 
-    /// 工程重载后更新轨道/场景标识，保留撤销历史与当前音符。
-    pub fn retarget(&mut self, track: usize, scene: usize, name: String, color: Color32) {
+    /// 工程重载后更新 pattern 标识，保留撤销历史与当前音符。
+    pub fn retarget(&mut self, pattern_id: u32, name: String, color: Color32) {
         self.cancel_gesture();
-        self.track = track;
-        self.scene = scene;
+        self.pattern_id = pattern_id;
         self.name = name;
         self.color = color;
         self.clear_selection();
@@ -524,19 +693,19 @@ impl EditorState {
                 action.close = true;
             }
             ui.separator();
-            let can_undo = !self.history.undo.is_empty();
+            let can_undo = self.undo_available;
             if ui
                 .add_enabled(can_undo, egui::Button::new("撤销"))
                 .clicked()
             {
-                changed |= self.undo();
+                action.undo = true;
             }
-            let can_redo = !self.history.redo.is_empty();
+            let can_redo = self.redo_available;
             if ui
                 .add_enabled(can_redo, egui::Button::new("重做"))
                 .clicked()
             {
-                changed |= self.redo();
+                action.redo = true;
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.label(format!(
@@ -550,13 +719,57 @@ impl EditorState {
 
         // ---- 工具栏第二行（工具条） ----
         let mut fit_requested = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for tool in ALL_TOOLS {
                 let response = ui.selectable_label(self.tool == tool, tool.label());
                 if response.clicked() {
                     self.tool = tool;
                 }
                 response.on_hover_text(tool.hint());
+            }
+            if !self.channels.is_empty() {
+                ui.separator();
+                ui.label("通道");
+                let mut selected = self.selected_channel;
+                let active_name = self
+                    .active_channel()
+                    .map(|channel| channel.name.clone())
+                    .unwrap_or_else(|| format!("Ch {}", self.selected_channel + 1));
+                egui::ComboBox::from_id_salt("piano-roll-channel")
+                    .width(150.0)
+                    .selected_text(format!("{active_name} · Ch {}", selected + 1))
+                    .show_ui(ui, |ui| {
+                        for channel in &self.channels {
+                            ui.selectable_value(
+                                &mut selected,
+                                channel.midi_channel,
+                                format!("{} · Ch {}", channel.name, channel.midi_channel + 1),
+                            );
+                        }
+                    });
+                if selected != self.selected_channel {
+                    self.selected_channel = selected;
+                    self.clear_selection();
+                }
+                let current_articulation = self
+                    .channels
+                    .iter()
+                    .find(|channel| channel.midi_channel == self.selected_channel)
+                    .map(|channel| channel.articulation);
+                if let Some(current_articulation) = current_articulation {
+                    let mut articulation = current_articulation;
+                    egui::ComboBox::from_id_salt("piano-roll-articulation")
+                        .width(110.0)
+                        .selected_text(articulation.label())
+                        .show_ui(ui, |ui| {
+                            for candidate in Articulation::ALL {
+                                ui.selectable_value(&mut articulation, candidate, candidate.label());
+                            }
+                        });
+                    if articulation != current_articulation {
+                        action.articulation = self.apply_articulation_change(articulation);
+                    }
+                }
             }
             ui.separator();
             ui.label("吸附");
@@ -774,7 +987,7 @@ impl EditorState {
         let over_hscroll = ui.rect_contains_pointer(zones.hscroll);
 
         let hovered_note = if over_grid {
-            hover_pos.and_then(|pos| hit_test_note(&self.notes, view, pos))
+            hover_pos.and_then(|pos| hit_test_note(&self.notes, view, pos, self.selected_channel))
         } else {
             None
         };
@@ -783,7 +996,8 @@ impl EditorState {
         } else {
             None
         };
-        let velocity_bars = velocity_bar_rects(&self.notes, view, zones.velocity);
+        let velocity_bars =
+            velocity_bar_rects(&self.notes, view, zones.velocity, self.selected_channel);
         let hovered_velocity = if over_velocity {
             hover_pos.and_then(|pos| velocity_hit(&velocity_bars, pos))
         } else {
@@ -797,7 +1011,7 @@ impl EditorState {
             cursor = CursorIcon::ResizeVertical;
         } else if over_grid {
             if let Some(pos) = hover_pos {
-                if note_edge_at(&self.notes, view, pos).is_some() {
+                if note_edge_at(&self.notes, view, pos, self.selected_channel).is_some() {
                     cursor = CursorIcon::ResizeHorizontal;
                 } else if hovered_note.is_some() {
                     cursor = CursorIcon::PointingHand;
@@ -924,10 +1138,24 @@ impl EditorState {
         } else {
             self.selection.clone()
         };
-        indices.retain(|index| *index < self.notes.len());
+        indices.retain(|index| {
+            self.notes
+                .get(*index)
+                .is_some_and(|note| note.channel == self.selected_channel)
+        });
         indices.sort_unstable();
         indices.dedup();
         indices
+    }
+
+    /// 活动通道的全部音符索引（无选择时供“切开全部”使用）。
+    fn active_channel_indices(&self) -> Vec<usize> {
+        self.notes
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| note.channel == self.selected_channel)
+            .map(|(index, _)| index)
+            .collect()
     }
 
     fn set_selection(&mut self, selection: Vec<usize>) {
@@ -1008,14 +1236,18 @@ impl EditorState {
         let snapshot = self.gesture_snapshot.take();
         self.gesture = None;
         self.gesture_dirty = false;
-        if dirty {
-            if let Some(snapshot) = snapshot {
-                self.history.record(snapshot);
-            }
-            true
-        } else {
-            false
+        let Some(snapshot) = snapshot else {
+            return false;
+        };
+        if !dirty || self.snapshot_matches(&snapshot) {
+            return false;
         }
+        self.history.record(snapshot);
+        true
+    }
+
+    fn snapshot_matches(&self, snapshot: &Snapshot) -> bool {
+        self.ppq == snapshot.ppq && self.notes == snapshot.notes
     }
 
     // ---- 快捷键 -----------------------------------------------------------
@@ -1032,16 +1264,6 @@ impl EditorState {
             if pressed {
                 self.tool = tool;
             }
-        }
-
-        // 先检查重做：`consume_key` 的逻辑匹配会忽略额外的 Shift。
-        let redo = ui
-            .input_mut(|input| input.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z))
-            || ui.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::Y));
-        if redo {
-            changed |= self.redo();
-        } else if ui.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::Z)) {
-            changed |= self.undo();
         }
 
         if ui.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::A)) {
@@ -1174,7 +1396,13 @@ impl EditorState {
     }
 
     fn chop_selection(&mut self) -> bool {
-        let indices = self.active_indices();
+        let mut indices = self.active_indices();
+        if indices.is_empty() {
+            indices = self.active_channel_indices();
+        }
+        if indices.is_empty() {
+            return false;
+        }
         let step = if self.snap > 0.0 { self.snap } else { 1.0 };
         let snapshot = self.snapshot();
         if chop_notes(&mut self.notes, &indices, step) {
@@ -1302,6 +1530,8 @@ impl EditorState {
             primary_released: i.pointer.primary_released(),
             primary_down: i.pointer.primary_down(),
             secondary_pressed: i.pointer.secondary_pressed(),
+            secondary_down: i.pointer.secondary_down(),
+            secondary_released: i.pointer.secondary_released(),
             middle_pressed: i.pointer.button_pressed(PointerButton::Middle),
             middle_released: i.pointer.button_released(PointerButton::Middle),
             middle_down: i.pointer.middle_down(),
@@ -1359,11 +1589,17 @@ impl EditorState {
             }
         }
 
-        // 4. 右键：删除音符（单步撤销）或清除选择。
+        // 4. 右键：按住拖动即为“画笔橡皮”，整个按住过程算一步撤销。
         if gesture.is_none() && pointer.secondary_pressed {
             if let Some(pos) = pointer.press_pos {
                 if over_grid && zones.grid.contains(pos) {
-                    changed |= self.secondary_press_grid(view, pos);
+                    self.begin_gesture(Gesture::Erase);
+                    if self.erase_at(view, pos) {
+                        self.gesture_dirty = true;
+                    } else {
+                        self.clear_selection();
+                    }
+                    gesture = self.gesture.take();
                 }
             }
         }
@@ -1372,6 +1608,7 @@ impl EditorState {
         if let Some(current) = gesture.take() {
             let button_down = match &current {
                 Gesture::Pan { .. } => pointer.middle_down,
+                Gesture::Erase => pointer.secondary_down,
                 _ => pointer.primary_down,
             };
             if button_down {
@@ -1389,7 +1626,7 @@ impl EditorState {
             let pos = pointer.interact_pos.or(pointer.hover_pos);
             if let Some(pos) = pos {
                 if zones.grid.contains(pos) {
-                    if let Some(index) = hit_test_note(&self.notes, view, pos) {
+                    if let Some(index) = hit_test_note(&self.notes, view, pos, self.selected_channel) {
                         self.open_props(index, pos);
                     }
                 }
@@ -1424,6 +1661,7 @@ impl EditorState {
         let modifiers = pointer.modifiers;
         let should_release = match &gesture {
             Gesture::Pan { .. } => pointer.middle_released || !pointer.middle_down,
+            Gesture::Erase => pointer.secondary_released || !pointer.secondary_down,
             _ => pointer.primary_released || !pointer.primary_down,
         };
 
@@ -1543,9 +1781,13 @@ impl EditorState {
             Gesture::Marquee { origin, base } => {
                 if let Some(pos) = pos {
                     let rect = Rect::from_two_pos(*origin, pos).intersect(view.grid);
+                    let channel = self.selected_channel;
                     let mut selection = base.clone();
                     for (index, note) in self.notes.iter().enumerate() {
-                        if view.note_rect(note).intersects(rect) && !selection.contains(&index) {
+                        if note.channel == channel
+                            && view.note_rect(note).intersects(rect)
+                            && !selection.contains(&index)
+                        {
                             selection.push(index);
                         }
                     }
@@ -1579,10 +1821,17 @@ impl EditorState {
             }
             Gesture::Delete => {
                 if let Some(pos) = pos {
-                    if let Some(index) = hit_test_note(&self.notes, view, pos) {
+                    if let Some(index) = hit_test_note(&self.notes, view, pos, self.selected_channel) {
                         if self.delete_note_at(index) {
                             self.gesture_dirty = true;
                         }
+                    }
+                }
+            }
+            Gesture::Erase => {
+                if let Some(pos) = pos {
+                    if view.grid.contains(pos) && self.erase_at(view, pos) {
+                        self.gesture_dirty = true;
                     }
                 }
             }
@@ -1599,7 +1848,12 @@ impl EditorState {
                 if let Some(pos) = pos {
                     let value = velocity_from_y(velocity_lane, pos.y);
                     if *sweep {
-                        let bars = velocity_bar_rects(&self.notes, view, velocity_lane);
+                        let bars = velocity_bar_rects(
+                            &self.notes,
+                            view,
+                            velocity_lane,
+                            self.selected_channel,
+                        );
                         if let Some(index) = velocity_hit(&bars, pos) {
                             self.set_note_velocity(index, value);
                         }
@@ -1623,7 +1877,7 @@ impl EditorState {
     fn press_grid(&mut self, view: View, pos: Pos2, pointer: &PointerFrame) {
         let bypass = pointer.modifiers.alt;
         let key = view.key_at(pos.y).clamp(0, 127) as u8;
-        let hit = hit_test_note(&self.notes, view, pos);
+        let hit = hit_test_note(&self.notes, view, pos, self.selected_channel);
 
         match self.tool {
             Tool::Draw => {
@@ -1638,7 +1892,7 @@ impl EditorState {
                     if !self.selection.contains(&index) {
                         self.set_selection(vec![index]);
                     }
-                    if note_edge_at(&self.notes, view, pos).is_some() {
+                    if note_edge_at(&self.notes, view, pos, self.selected_channel).is_some() {
                         self.begin_resize(pos);
                     } else {
                         self.begin_move(pos);
@@ -1653,6 +1907,7 @@ impl EditorState {
                     });
                     let index = self.notes.len();
                     self.notes.push(MidiNote {
+                        channel: self.selected_channel,
                         key,
                         velocity: 100,
                         start,
@@ -1724,12 +1979,14 @@ impl EditorState {
     }
 
     fn begin_move(&mut self, pos: Pos2) {
+        let channel = self.selected_channel;
         let originals: Vec<(usize, f64, u8)> = self
             .selection
             .iter()
             .filter_map(|index| {
                 self.notes
                     .get(*index)
+                    .filter(|note| note.channel == channel)
                     .map(|note| (*index, note.start, note.key))
             })
             .collect();
@@ -1744,12 +2001,14 @@ impl EditorState {
     }
 
     fn begin_resize(&mut self, pos: Pos2) {
+        let channel = self.selected_channel;
         let originals: Vec<(usize, f64, f64)> = self
             .selection
             .iter()
             .filter_map(|index| {
                 self.notes
                     .get(*index)
+                    .filter(|note| note.channel == channel)
                     .map(|note| (*index, note.start, note.length))
             })
             .collect();
@@ -1784,13 +2043,13 @@ impl EditorState {
 
     fn press_key(&mut self, view: View, pos: Pos2, time: f64) {
         let key = view.key_at(pos.y).clamp(0, 127) as u8;
-        self.scene_last_key = key;
+        self.last_key = key;
         self.key_flash = Some((key, time + 0.18));
         let velocity = self
             .notes
             .iter()
             .rev()
-            .find(|note| note.key == key)
+            .find(|note| note.key == key && note.channel == self.selected_channel)
             .map(|note| note.velocity)
             .unwrap_or(100);
         self.emit_preview(key, velocity, time);
@@ -1803,7 +2062,7 @@ impl EditorState {
         pos: Pos2,
         pointer: &PointerFrame,
     ) -> bool {
-        let bars = velocity_bar_rects(&self.notes, view, lane);
+        let bars = velocity_bar_rects(&self.notes, view, lane, self.selected_channel);
         let Some(index) = velocity_hit(&bars, pos) else {
             return false;
         };
@@ -1850,19 +2109,22 @@ impl EditorState {
         }
     }
 
-    fn secondary_press_grid(&mut self, view: View, pos: Pos2) -> bool {
+    /// 删除活动通道中命中 `pos` 的所有音符；返回是否删除了内容。
+    ///
+    /// 撤销快照由持有手势的 `begin_gesture`/`end_gesture` 统一管理，
+    /// 因此整次按住拖动只产生一步撤销。
+    fn erase_at(&mut self, view: View, pos: Pos2) -> bool {
+        let channel = self.selected_channel;
         let indices: Vec<usize> = self
             .notes
             .iter()
             .enumerate()
-            .filter(|(_, note)| view.note_rect(note).contains(pos))
+            .filter(|(_, note)| note.channel == channel && view.note_rect(note).contains(pos))
             .map(|(index, _)| index)
             .collect();
         if indices.is_empty() {
-            self.clear_selection();
             return false;
         }
-        self.history.record(self.snapshot());
         for index in indices.into_iter().rev() {
             if index < self.notes.len() {
                 self.notes.remove(index);
@@ -1897,6 +2159,7 @@ impl EditorState {
         }
         .max(MIN_LENGTH);
         self.notes.push(MidiNote {
+            channel: self.selected_channel,
             key,
             velocity: 100,
             start,
@@ -2082,10 +2345,10 @@ impl EditorState {
             Pos2::new(zones.hscroll.left(), zones.hscroll.top() + 3.0),
             Pos2::new(zones.hscroll.right(), zones.hscroll.bottom() - 3.0),
         );
-        painter.rect_filled(track, 3.0, LANE_BG);
+        painter.rect_filled(track, 0.0, LANE_BG);
         painter.rect_stroke(
             track,
-            3.0,
+            0.0,
             Stroke::new(1.0, Color32::from_rgb(0x10, 0x10, 0x14)),
             StrokeKind::Inside,
         );
@@ -2099,7 +2362,7 @@ impl EditorState {
         } else {
             Color32::from_rgb(0x4a, 0x4a, 0x58)
         };
-        painter.rect_filled(thumb, 3.0, fill);
+        painter.rect_filled(thumb, 0.0, fill);
     }
 
     fn paint_ruler(&self, ui: &egui::Ui, zones: &Zones, view: View, playhead_beats: f64) {
@@ -2247,10 +2510,10 @@ impl EditorState {
                 if rect.right() < zones.grid.left() || rect.left() > zones.grid.right() {
                     continue;
                 }
-                painter.rect_filled(rect, 3.0, ghost_fill(ghost.color));
+                painter.rect_filled(rect, 0.0, ghost_fill(ghost.color));
                 painter.rect_stroke(
                     rect,
-                    3.0,
+                    0.0,
                     Stroke::new(1.0, ghost_fill(ghost.color).gamma_multiply(1.4)),
                     StrokeKind::Inside,
                 );
@@ -2284,22 +2547,24 @@ impl EditorState {
                 continue;
             }
 
-            let boost = 0.55 + (note.velocity as f32 / 127.0) * 0.65;
-            let mut color = self.color.gamma_multiply(boost);
-            if hovered_note == Some(index) {
-                color = color.gamma_multiply(1.18);
-            }
-            painter.rect_filled(rect, 3.0, color);
+            let active = note.channel == self.selected_channel;
+            let color = note_color(
+                channel_color(note.channel),
+                note.velocity,
+                active,
+                hovered_note == Some(index),
+            );
+            painter.rect_filled(rect, 0.0, color);
             let is_selected = selected.get(index).copied().unwrap_or(false);
             if is_selected {
                 painter.rect_stroke(
                     rect,
-                    3.0,
+                    0.0,
                     Stroke::new(1.5, Color32::WHITE),
                     StrokeKind::Inside,
                 );
             } else {
-                painter.rect_stroke(rect, 3.0, Stroke::new(1.0, NOTE_BORDER), StrokeKind::Inside);
+                painter.rect_stroke(rect, 0.0, Stroke::new(1.0, NOTE_BORDER), StrokeKind::Inside);
             }
 
             if rect.width() > 26.0 && view.key_height >= 10.0 {
@@ -2411,7 +2676,7 @@ impl EditorState {
                 [row.left_bottom(), row.right_bottom()],
                 Stroke::new(1.0, Color32::from_rgb(0x7c, 0x7c, 0x84)),
             );
-            if self.scene_last_key == key as u8 {
+            if self.last_key == key as u8 {
                 painter.rect_filled(
                     Rect::from_min_max(
                         Pos2::new(row.right() - 3.0, row.top() + 1.0),
@@ -2521,7 +2786,7 @@ impl EditorState {
         for (index, rect) in bars {
             let is_selected = selected.get(*index).copied().unwrap_or(false);
             let is_hovered = hovered_velocity == Some(*index);
-            let mut color = self.color.gamma_multiply(0.95);
+            let mut color = channel_color(self.selected_channel).gamma_multiply(0.95);
             if is_hovered {
                 color = color.gamma_multiply(1.25);
             }
@@ -2603,8 +2868,11 @@ impl EditorState {
                     );
                     painter.rect_stroke(
                         rect,
-                        3.0,
-                        Stroke::new(1.0, self.color.gamma_multiply(0.8)),
+                        0.0,
+                        Stroke::new(
+                            1.0,
+                            channel_color(self.selected_channel).gamma_multiply(0.8),
+                        ),
                         StrokeKind::Inside,
                     );
                 }
@@ -2810,17 +3078,17 @@ fn key_after_vertical_drag(origin_key: u8, delta_y: f32, key_height: f32) -> u8 
     (origin_key as i16 - semitones).clamp(0, 127) as u8
 }
 
-fn hit_test_note(notes: &[MidiNote], view: View, pos: Pos2) -> Option<usize> {
+fn hit_test_note(notes: &[MidiNote], view: View, pos: Pos2, channel: u8) -> Option<usize> {
     notes
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, note)| view.note_rect(note).contains(pos))
+        .find(|(_, note)| note.channel == channel && view.note_rect(note).contains(pos))
         .map(|(index, _)| index)
 }
 
-fn note_edge_at(notes: &[MidiNote], view: View, pos: Pos2) -> Option<usize> {
-    let index = hit_test_note(notes, view, pos)?;
+fn note_edge_at(notes: &[MidiNote], view: View, pos: Pos2, channel: u8) -> Option<usize> {
+    let index = hit_test_note(notes, view, pos, channel)?;
     let note = notes.get(index)?;
     let rect = view.note_rect(note);
     (pos.x >= rect.right() - NOTE_EDGE_SLOP).then_some(index)
@@ -2849,12 +3117,14 @@ fn slice_note(note: &MidiNote, cut: f64) -> Option<(MidiNote, MidiNote)> {
     }
     Some((
         MidiNote {
+            channel: note.channel,
             key: note.key,
             velocity: note.velocity,
             start: note.start,
             length: left,
         },
         MidiNote {
+            channel: note.channel,
             key: note.key,
             velocity: note.velocity,
             start: cut,
@@ -2884,14 +3154,17 @@ fn slice_notes(notes: &mut Vec<MidiNote>, cut: f64) -> bool {
 
 fn glue_notes(notes: &mut Vec<MidiNote>, selection: &[usize]) -> bool {
     let selected = selection_mask(notes.len(), selection);
-    let mut groups: BTreeMap<u8, Vec<usize>> = BTreeMap::new();
+    let mut groups: BTreeMap<(u8, u8), Vec<usize>> = BTreeMap::new();
     for (index, note) in notes.iter().enumerate() {
         if selected.get(index).copied().unwrap_or(false) {
-            groups.entry(note.key).or_default().push(index);
+            groups
+                .entry((note.channel, note.key))
+                .or_default()
+                .push(index);
         }
     }
 
-    let mut runs: Vec<(u8, Vec<usize>)> = Vec::new();
+    let mut runs: Vec<((u8, u8), Vec<usize>)> = Vec::new();
     for (key, mut indices) in groups {
         indices.sort_by(|a, b| {
             let Some(note_a) = notes.get(*a) else {
@@ -2943,6 +3216,7 @@ fn glue_notes(notes: &mut Vec<MidiNote>, selection: &[usize]) -> bool {
             continue;
         };
         let velocity = first.velocity;
+        let channel = first.channel;
         let mut start = f64::INFINITY;
         let mut end = f64::NEG_INFINITY;
         for index in indices {
@@ -2956,7 +3230,8 @@ fn glue_notes(notes: &mut Vec<MidiNote>, selection: &[usize]) -> bool {
         }
         if start.is_finite() && end.is_finite() && end > start {
             merged.push(MidiNote {
-                key: *key,
+                channel,
+                key: key.1,
                 velocity,
                 start,
                 length: (end - start).max(SLIVER),
@@ -3041,6 +3316,7 @@ fn chop_notes(notes: &mut Vec<MidiNote>, selection: &[usize], step: f64) -> bool
         let mut segment_start = note.start;
         for cut in cuts {
             rebuilt.push(MidiNote {
+                channel: note.channel,
                 key: note.key,
                 velocity: note.velocity,
                 start: segment_start,
@@ -3049,6 +3325,7 @@ fn chop_notes(notes: &mut Vec<MidiNote>, selection: &[usize], step: f64) -> bool
             segment_start = cut;
         }
         rebuilt.push(MidiNote {
+            channel: note.channel,
             key: note.key,
             velocity: note.velocity,
             start: segment_start,
@@ -3077,6 +3354,23 @@ fn ghost_fill(color: Color32) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
+fn channel_color(midi_channel: u8) -> Color32 {
+    CHANNEL_PALETTE[midi_channel as usize % CHANNEL_PALETTE.len()]
+}
+
+/// 活动通道音符使用全彩；其他通道按固定系数淡出。
+fn note_color(base: Color32, velocity: u8, active: bool, hovered: bool) -> Color32 {
+    let boost = 0.55 + (velocity as f32 / 127.0) * 0.65;
+    let mut color = base.gamma_multiply(boost);
+    if !active {
+        color = color.gamma_multiply(INACTIVE_CHANNEL_DIM);
+    }
+    if hovered {
+        color = color.gamma_multiply(1.18);
+    }
+    color
+}
+
 fn velocity_y(lane: Rect, velocity: u8) -> f32 {
     let top = lane.top() + 4.0;
     let bottom = lane.bottom() - 3.0;
@@ -3091,12 +3385,20 @@ fn velocity_from_y(lane: Rect, y: f32) -> u8 {
     (1.0 + t * 126.0).round().clamp(1.0, 127.0) as u8
 }
 
-fn velocity_bar_rects(notes: &[MidiNote], view: View, lane: Rect) -> Vec<(usize, Rect)> {
+fn velocity_bar_rects(
+    notes: &[MidiNote],
+    view: View,
+    lane: Rect,
+    channel: u8,
+) -> Vec<(usize, Rect)> {
     if lane.height() < 4.0 {
         return Vec::new();
     }
     let mut groups: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
     for (index, note) in notes.iter().enumerate() {
+        if note.channel != channel {
+            continue;
+        }
         let x = view.x_of(note.start);
         if x < lane.left() - 8.0 || x > lane.right() + 8.0 {
             continue;
@@ -3146,6 +3448,7 @@ mod tests {
 
     fn note(key: u8, start: f64) -> MidiNote {
         MidiNote {
+            channel: 0,
             key,
             velocity: 100,
             start,
@@ -3187,8 +3490,14 @@ mod tests {
             history.record(snap(vec![note(60, i as f64)]));
         }
         assert_eq!(history.undo.len(), HISTORY_LIMIT);
-        assert_eq!(history.undo.first(), Some(&snap(vec![note(60, 1.0)])));
-        assert_eq!(history.undo.last(), Some(&snap(vec![note(60, 100.0)])));
+        assert_eq!(
+            history.undo.first().map(|(_, snapshot)| snapshot),
+            Some(&snap(vec![note(60, 1.0)]))
+        );
+        assert_eq!(
+            history.undo.last().map(|(_, snapshot)| snapshot),
+            Some(&snap(vec![note(60, 100.0)]))
+        );
     }
 
     #[test]
@@ -3205,16 +3514,68 @@ mod tests {
         assert!(history.redo.is_empty());
     }
 
+    #[test]
+    fn editor_history_stamps_monotonic_seq() {
+        let mut history = History::new();
+        history.record(snap(vec![note(60, 0.0)]));
+        history.record(snap(vec![note(61, 0.0)]));
+
+        let first = history.undo[0].0;
+        let second = history.undo[1].0;
+        assert!(first >= 1, "首个序号必须 >= 1，实际 {first}");
+        assert!(second > first, "第二个序号必须更大：{first} -> {second}");
+    }
+
+    #[test]
+    fn editor_history_record_marks_clock_editor_write() {
+        let mut editor = editor_with(vec![note(60, 0.0)]);
+        let clock = Rc::new(HistoryClock::new());
+        editor.set_clock(clock.clone());
+
+        editor.history.record(editor.snapshot());
+
+        assert!(clock.take_editor_write(), "记录后应标记编辑器写入");
+    }
+
+    #[test]
+    fn editor_history_undo_reuses_entry_seq() {
+        let mut history = History::new();
+        let a = snap(vec![note(60, 0.0)]);
+        let b = snap(vec![note(60, 0.0), note(64, 1.0)]);
+        history.record(a);
+
+        let before = history.top_undo_seq();
+        assert!(before.is_some(), "撤销栈顶应有序号");
+        let _ = history.undo(b);
+        assert_eq!(history.top_redo_seq(), before);
+    }
+
+    #[test]
+    fn editor_history_redo_reuses_entry_seq() {
+        let mut history = History::new();
+        let a = snap(vec![note(60, 0.0)]);
+        let b = snap(vec![note(60, 0.0), note(64, 1.0)]);
+        history.record(a);
+
+        let _ = history.undo(b.clone());
+        let before = history.top_redo_seq();
+        assert!(before.is_some(), "重做栈顶应有序号");
+        let _ = history.redo(b);
+        assert_eq!(history.top_undo_seq(), before);
+    }
+
+    #[test]
+    fn end_gesture_without_changes_records_no_step() {
+        let mut editor = editor_with(vec![note(60, 0.0)]);
+        editor.gesture_snapshot = Some(editor.snapshot());
+        editor.gesture_dirty = true;
+
+        assert!(!editor.end_gesture());
+        assert!(editor.history.undo.is_empty());
+    }
+
     fn editor_with(notes: Vec<MidiNote>) -> EditorState {
-        EditorState::new(
-            0,
-            0,
-            "Track / Scene".to_owned(),
-            Color32::RED,
-            notes,
-            120.0,
-            480,
-        )
+        EditorState::new(0, "Pattern".to_owned(), Color32::RED, notes, 120.0, 480)
     }
 
     #[test]
@@ -3277,10 +3638,9 @@ mod tests {
         let mut editor = editor_with(a.clone());
         assert!(editor.apply_external_notes(b.clone(), 120.0, 480));
 
-        editor.retarget(2, 3, "Other / Scene".to_owned(), Color32::BLUE);
-        assert_eq!(editor.track, 2);
-        assert_eq!(editor.scene, 3);
-        assert_eq!(editor.name, "Other / Scene");
+        editor.retarget(2, "Other Pattern".to_owned(), Color32::BLUE);
+        assert_eq!(editor.pattern_id, 2);
+        assert_eq!(editor.name, "Other Pattern");
         assert_eq!(editor.color, Color32::BLUE);
         assert!(editor.selected.is_none());
         assert_eq!(editor.history.undo.len(), 1);
@@ -3329,11 +3689,50 @@ mod tests {
         assert_eq!(editor.bpm, 120.0);
     }
 
+    fn erase_pointer(pos: Pos2, down: bool, released: bool) -> PointerFrame {
+        PointerFrame {
+            primary_pressed: false,
+            primary_released: false,
+            primary_down: false,
+            secondary_pressed: false,
+            secondary_down: down,
+            secondary_released: released,
+            middle_pressed: false,
+            middle_released: false,
+            middle_down: false,
+            press_pos: Some(pos),
+            hover_pos: Some(pos),
+            interact_pos: Some(pos),
+            modifiers: Modifiers::NONE,
+            time: 1.0,
+        }
+    }
+
+    fn ch_note(channel: u8, key: u8, start: f64) -> MidiNote {
+        MidiNote {
+            channel,
+            key,
+            velocity: 100,
+            start,
+            length: 1.0,
+        }
+    }
+
+    fn press_erase(editor: &mut EditorState, view: View, pos: Pos2) {
+        editor.begin_gesture(Gesture::Erase);
+        if editor.erase_at(view, pos) {
+            editor.gesture_dirty = true;
+        } else {
+            editor.clear_selection();
+        }
+    }
+
     #[test]
-    fn stacked_note_right_click_deletes_all_in_one_undo() {
+    fn stacked_note_right_click_erases_all_in_one_undo() {
         let mut editor = editor_with(vec![
             note(60, 0.0),
             MidiNote {
+                channel: 0,
                 key: 60,
                 velocity: 90,
                 start: 0.0,
@@ -3344,8 +3743,10 @@ mod tests {
         let view = test_view();
         let pos = Pos2::new(view.x_of(0.25), view.row_top(60) + 2.0);
 
-        assert!(editor.secondary_press_grid(view, pos));
+        press_erase(&mut editor, view, pos);
         assert_eq!(editor.notes, vec![note(64, 1.0)]);
+        assert!(editor.history.undo.is_empty());
+        assert!(editor.end_gesture());
         assert_eq!(editor.history.undo.len(), 1);
 
         let current = editor.snapshot();
@@ -3361,10 +3762,152 @@ mod tests {
         let view = test_view();
         let pos = Pos2::new(view.x_of(4.0), view.row_top(60) + 2.0);
 
-        assert!(!editor.secondary_press_grid(view, pos));
+        press_erase(&mut editor, view, pos);
+        assert!(!editor.end_gesture());
         assert!(editor.selection.is_empty());
         assert!(editor.history.undo.is_empty());
         assert_eq!(editor.notes.len(), 1);
+    }
+
+    #[test]
+    fn held_erase_across_frames_is_one_undo() {
+        let mut editor = editor_with(vec![note(100, 0.0), note(102, 1.0), note(104, 2.0)]);
+        let view = test_view();
+        let p1 = Pos2::new(view.x_of(0.25), view.row_top(100) + 2.0);
+        let p2 = Pos2::new(view.x_of(1.25), view.row_top(102) + 2.0);
+
+        press_erase(&mut editor, view, p1);
+        assert_eq!(editor.notes.len(), 2);
+        assert!(editor.history.undo.is_empty());
+
+        let gesture = editor.gesture.take().expect("erase gesture");
+        let (next, changed) = editor.step_gesture(
+            gesture,
+            &erase_pointer(p2, true, false),
+            view,
+            Rect::NOTHING,
+            Rect::NOTHING,
+        );
+        assert!(!changed);
+        editor.gesture = next;
+        assert_eq!(editor.notes.len(), 1);
+        assert_eq!(editor.notes[0].key, 104);
+        assert!(editor.history.undo.is_empty());
+
+        let gesture = editor.gesture.take().expect("erase gesture");
+        let (next, changed) = editor.step_gesture(
+            gesture,
+            &erase_pointer(p2, false, true),
+            view,
+            Rect::NOTHING,
+            Rect::NOTHING,
+        );
+        assert!(next.is_none());
+        assert!(changed);
+        assert_eq!(editor.history.undo.len(), 1);
+
+        let current = editor.snapshot();
+        let restored = editor.history.undo(current).unwrap();
+        editor.restore_snapshot(restored);
+        assert_eq!(editor.notes.len(), 3);
+    }
+
+    #[test]
+    fn erase_ignores_inactive_channel() {
+        let mut editor = editor_with(vec![ch_note(0, 60, 0.0), ch_note(9, 60, 0.0)]);
+        editor.selected_channel = 0;
+        let view = test_view();
+        let pos = Pos2::new(view.x_of(0.25), view.row_top(60) + 2.0);
+
+        press_erase(&mut editor, view, pos);
+        assert!(editor.end_gesture());
+        assert_eq!(editor.notes.len(), 1);
+        assert_eq!(editor.notes[0].channel, 9);
+    }
+
+    #[test]
+    fn delete_and_move_ignore_inactive_channel() {
+        let mut editor = editor_with(vec![ch_note(0, 60, 0.0), ch_note(9, 62, 1.0)]);
+        editor.selected_channel = 0;
+        editor.set_selection(vec![0, 1]);
+        assert!(editor.delete_selection());
+        assert_eq!(editor.notes.len(), 1);
+        assert_eq!(editor.notes[0].channel, 9);
+
+        let mut editor = editor_with(vec![ch_note(0, 60, 0.0), ch_note(9, 60, 0.0)]);
+        editor.selected_channel = 0;
+        editor.set_selection(vec![0, 1]);
+        let view = test_view();
+        editor.begin_move(Pos2::new(view.x_of(0.25), view.row_top(60) + 2.0));
+        let gesture = editor.gesture.take().expect("move gesture");
+        let moved = Pos2::new(view.x_of(0.25), view.row_top(62) + 2.0);
+        let mut pointer = preview_pointer(1.0, moved);
+        pointer.primary_pressed = false;
+        let _ = editor.step_gesture(gesture, &pointer, view, Rect::NOTHING, Rect::NOTHING);
+        assert_eq!(editor.notes[0].channel, 0);
+        assert_eq!(editor.notes[0].key, 62);
+        assert_eq!(editor.notes[1].channel, 9);
+        assert_eq!(editor.notes[1].key, 60);
+    }
+
+    #[test]
+    fn creation_stamps_selected_channel() {
+        let mut editor = editor_with(Vec::new());
+        editor.selected_channel = 3;
+        let view = test_view();
+        let pos = Pos2::new(view.x_of(0.25), view.row_top(60) + 2.0);
+
+        editor.press_grid(view, pos, &preview_pointer(1.0, pos));
+        assert_eq!(editor.notes.len(), 1);
+        assert_eq!(editor.notes[0].channel, 3);
+    }
+
+    #[test]
+    fn velocity_bars_only_include_active_channel() {
+        let notes = vec![ch_note(0, 60, 0.0), ch_note(9, 60, 0.0)];
+        let view = test_view();
+        let lane = Rect::from_min_size(Pos2::new(64.0, 400.0), Vec2::new(800.0, 80.0));
+
+        let bars = velocity_bar_rects(&notes, view, lane, 0);
+        assert_eq!(bars.len(), 1);
+        assert_eq!(bars[0].0, 0);
+    }
+
+    #[test]
+    fn channel_palette_is_deterministic_and_dims_inactive() {
+        assert_eq!(channel_color(0), channel_color(0));
+        assert_ne!(channel_color(0), channel_color(9));
+        assert_eq!(channel_color(16), channel_color(0));
+
+        let base = channel_color(0);
+        let total = |color: Color32| color.r() as u32 + color.g() as u32 + color.b() as u32;
+        let active = note_color(base, 100, true, false);
+        let inactive = note_color(base, 100, false, false);
+        let hovered = note_color(base, 100, true, true);
+        assert!(total(inactive) < total(active));
+        assert!(total(hovered) > total(active));
+    }
+
+    #[test]
+    fn articulation_change_reports_action() {
+        let mut editor = editor_with(Vec::new());
+        editor.set_channels(vec![EditorChannel {
+            midi_channel: 2,
+            name: "Lead".to_owned(),
+            articulation: Articulation::Sustain,
+        }]);
+        editor.selected_channel = 2;
+
+        assert_eq!(editor.active_channel().map(|channel| channel.name.as_str()), Some("Lead"));
+        assert_eq!(
+            editor.apply_articulation_change(Articulation::Staccato),
+            Some((2, Articulation::Staccato))
+        );
+        assert_eq!(editor.channels[0].articulation, Articulation::Staccato);
+        assert_eq!(editor.apply_articulation_change(Articulation::Staccato), None);
+
+        let action = EditorAction::default();
+        assert!(action.articulation.is_none());
     }
 
     fn preview_pointer(time: f64, pos: Pos2) -> PointerFrame {
@@ -3373,6 +3916,8 @@ mod tests {
             primary_released: false,
             primary_down: true,
             secondary_pressed: false,
+            secondary_down: false,
+            secondary_released: false,
             middle_pressed: false,
             middle_released: false,
             middle_down: false,
@@ -3531,6 +4076,7 @@ mod tests {
     #[test]
     fn slice_note_preserves_velocity_and_drops_slivers() {
         let original = MidiNote {
+            channel: 0,
             key: 60,
             velocity: 77,
             start: 1.0,
@@ -3555,12 +4101,14 @@ mod tests {
     fn slice_notes_splits_all_spanning_notes() {
         let mut notes = vec![
             MidiNote {
+                channel: 0,
                 key: 60,
                 velocity: 100,
                 start: 0.0,
                 length: 2.0,
             },
             MidiNote {
+                channel: 0,
                 key: 64,
                 velocity: 90,
                 start: 2.0,
@@ -3582,18 +4130,21 @@ mod tests {
     fn glue_merges_touching_notes_on_same_key() {
         let mut notes = vec![
             MidiNote {
+                channel: 0,
                 key: 60,
                 velocity: 100,
                 start: 0.0,
                 length: 1.0,
             },
             MidiNote {
+                channel: 0,
                 key: 60,
                 velocity: 90,
                 start: 1.0,
                 length: 1.2,
             },
             MidiNote {
+                channel: 0,
                 key: 64,
                 velocity: 80,
                 start: 0.0,
@@ -3615,12 +4166,14 @@ mod tests {
     fn glue_does_not_merge_gaps() {
         let mut notes = vec![
             MidiNote {
+                channel: 0,
                 key: 60,
                 velocity: 100,
                 start: 0.0,
                 length: 1.0,
             },
             MidiNote {
+                channel: 0,
                 key: 60,
                 velocity: 100,
                 start: 1.5,
@@ -3634,6 +4187,7 @@ mod tests {
     #[test]
     fn quantize_keeps_positive_length() {
         let mut notes = vec![MidiNote {
+            channel: 0,
             key: 60,
             velocity: 100,
             start: 0.1,
@@ -3648,6 +4202,7 @@ mod tests {
     #[test]
     fn chop_splits_selected_note_at_grid_lines() {
         let mut notes = vec![MidiNote {
+            channel: 0,
             key: 60,
             velocity: 100,
             start: 0.0,
@@ -3675,12 +4230,14 @@ mod tests {
         let view = test_view();
         let notes = vec![
             MidiNote {
+                channel: 0,
                 key: 60,
                 velocity: 100,
                 start: 0.0,
                 length: 1.0,
             },
             MidiNote {
+                channel: 0,
                 key: 60,
                 velocity: 90,
                 start: 0.0,
@@ -3688,9 +4245,10 @@ mod tests {
             },
         ];
         let pos = Pos2::new(view.x_of(0.25), view.row_top(60) + 2.0);
-        assert_eq!(hit_test_note(&notes, view, pos), Some(1));
+        assert_eq!(hit_test_note(&notes, view, pos, 0), Some(1));
+        assert_eq!(hit_test_note(&notes, view, pos, 9), None);
         let empty = Pos2::new(view.x_of(3.0), view.row_top(60) + 2.0);
-        assert_eq!(hit_test_note(&notes, view, empty), None);
+        assert_eq!(hit_test_note(&notes, view, empty, 0), None);
     }
 
     #[test]
@@ -3700,8 +4258,8 @@ mod tests {
         let rect = view.note_rect(&notes[0]);
         let right = Pos2::new(rect.right() - 2.0, rect.center().y);
         let middle = Pos2::new(rect.center().x - NOTE_EDGE_SLOP, rect.center().y);
-        assert_eq!(note_edge_at(&notes, view, right), Some(0));
-        assert_eq!(note_edge_at(&notes, view, middle), None);
+        assert_eq!(note_edge_at(&notes, view, right, 0), Some(0));
+        assert_eq!(note_edge_at(&notes, view, middle, 0), None);
     }
 
     #[test]

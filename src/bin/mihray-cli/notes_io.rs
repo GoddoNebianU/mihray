@@ -4,19 +4,27 @@ use serde_json::{json, Map, Value};
 use crate::args::Opts;
 use crate::error::CliError;
 
-pub fn read(opts: &Opts) -> Result<Option<Vec<MidiNote>>, CliError> {
+/// Read the notes payload from `--notes`/`--notes-file` (if either is present).
+///
+/// `default_channel` is the channel assigned to note objects that omit the
+/// `channel` field (from `--channel`). When it is `None`, every note must carry
+/// an explicit `channel`.
+pub fn read(
+    opts: &Opts,
+    default_channel: Option<u8>,
+) -> Result<Option<Vec<MidiNote>>, CliError> {
     match (opts.get("notes"), opts.get("notes-file")) {
         (Some(_), Some(_)) => Err(CliError::usage(
             "use only one of --notes or --notes-file",
         )),
         (None, None) => Ok(None),
-        (Some(inline), None) => parse(inline).map(Some),
-        (None, Some(path)) => parse(&read_source(path)?).map(Some),
+        (Some(inline), None) => parse(inline, default_channel).map(Some),
+        (None, Some(path)) => parse(&read_source(path)?, default_channel).map(Some),
     }
 }
 
-pub fn require(opts: &Opts) -> Result<Vec<MidiNote>, CliError> {
-    read(opts)?.ok_or_else(|| CliError::usage("missing --notes or --notes-file"))
+pub fn require(opts: &Opts, default_channel: Option<u8>) -> Result<Vec<MidiNote>, CliError> {
+    read(opts, default_channel)?.ok_or_else(|| CliError::usage("missing --notes or --notes-file"))
 }
 
 fn read_source(path: &str) -> Result<String, CliError> {
@@ -33,13 +41,13 @@ fn read_source(path: &str) -> Result<String, CliError> {
     }
 }
 
-pub fn parse(text: &str) -> Result<Vec<MidiNote>, CliError> {
+pub fn parse(text: &str, default_channel: Option<u8>) -> Result<Vec<MidiNote>, CliError> {
     let value: Value = serde_json::from_str(text)
         .map_err(|error| CliError::validation(format!("invalid notes JSON: {error}")))?;
     let items = container_items(value)?;
     let mut notes = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
-        notes.push(parse_note(index, item)?);
+        notes.push(parse_note(index, item, default_channel)?);
     }
     Ok(notes)
 }
@@ -72,12 +80,19 @@ fn container_items(value: Value) -> Result<Vec<Value>, CliError> {
     }
 }
 
-fn parse_note(index: usize, value: &Value) -> Result<MidiNote, CliError> {
+fn parse_note(
+    index: usize,
+    value: &Value,
+    default_channel: Option<u8>,
+) -> Result<MidiNote, CliError> {
     let Some(object) = value.as_object() else {
         return Err(note_reason(index, "note", "must be an object"));
     };
     for key in object.keys() {
-        if !matches!(key.as_str(), "key" | "velocity" | "start" | "length") {
+        if !matches!(
+            key.as_str(),
+            "key" | "velocity" | "start" | "length" | "channel"
+        ) {
             return Err(note_reason(index, key, "unknown field"));
         }
     }
@@ -85,6 +100,19 @@ fn parse_note(index: usize, value: &Value) -> Result<MidiNote, CliError> {
     let velocity = int_field(object, index, "velocity")?;
     let start = number_field(object, index, "start")?;
     let length = number_field(object, index, "length")?;
+    let channel = match object.get("channel") {
+        Some(_) => int_field(object, index, "channel")?,
+        None => match default_channel {
+            Some(channel) => i64::from(channel),
+            None => {
+                return Err(note_reason(
+                    index,
+                    "channel",
+                    "is required (pass --channel or a per-note channel field)",
+                ))
+            }
+        },
+    };
 
     if !(0..=127).contains(&key) {
         return Err(note_reason(index, "key", "must be in 0..=127"));
@@ -98,12 +126,16 @@ fn parse_note(index: usize, value: &Value) -> Result<MidiNote, CliError> {
     if !length.is_finite() || length <= 0.0 {
         return Err(note_reason(index, "length", "must be finite and > 0"));
     }
+    if !(0..=15).contains(&channel) {
+        return Err(note_reason(index, "channel", "must be in 0..=15"));
+    }
 
     Ok(MidiNote {
         key: key as u8,
         velocity: velocity as u8,
         start,
         length,
+        channel: channel as u8,
     })
 }
 
@@ -139,10 +171,12 @@ fn note_reason(index: usize, field: &str, reason: &str) -> CliError {
     )
 }
 
+/// Canonical order: `(start, channel, key, length)`.
 pub fn sort(notes: &mut [MidiNote]) {
     notes.sort_by(|left, right| {
         left.start
             .total_cmp(&right.start)
+            .then_with(|| left.channel.cmp(&right.channel))
             .then_with(|| left.key.cmp(&right.key))
             .then_with(|| left.length.total_cmp(&right.length))
     });
@@ -158,6 +192,7 @@ pub fn to_json(notes: &[MidiNote]) -> Value {
                     "velocity": note.velocity,
                     "start": note.start,
                     "length": note.length,
+                    "channel": note.channel,
                 })
             })
             .collect(),

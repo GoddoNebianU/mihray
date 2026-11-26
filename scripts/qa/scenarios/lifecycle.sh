@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Runtime project lifecycle: close to welcome, reopen the fixture, create a new project.
+set -euo pipefail
+
+OUTDIR="${1:?usage: lifecycle.sh <artifact-dir>}"
+# shellcheck disable=SC1090
+source "$OUTDIR/state.env"
+SHOT="bash $QA_DIR/shot.sh"
+X="python3 $QA_DIR/xin.py"
+
+sleep 1
+$SHOT "$OUTDIR/00-project.png" "$OUTDIR/state.env"
+
+# File -> Close Project -> welcome state.
+$X click 20 10
+sleep 0.3
+$X click 47 145
+sleep 0.8
+$SHOT "$OUTDIR/01-closed.png" "$OUTDIR/state.env"
+
+# File -> Open Project -> type the fixture path -> confirm.
+$X click 20 10
+sleep 0.3
+$X click 47 57
+sleep 0.6
+$SHOT "$OUTDIR/02-open-dialog.png" "$OUTDIR/state.env"
+$X click 480 394
+sleep 0.8
+$SHOT "$OUTDIR/03-reopened.png" "$OUTDIR/state.env"
+
+# File -> New Project -> accept the prefilled new project path.
+NEW="$(dirname "$PROJECT")/new-project.json"
+$X click 20 10
+sleep 0.3
+$X click 47 35
+sleep 0.6
+$SHOT "$OUTDIR/04-new-dialog.png" "$OUTDIR/state.env"
+$X click 480 404
+sleep 0.8
+$SHOT "$OUTDIR/05-new-project.png" "$OUTDIR/state.env"
+
+test -f "$NEW"
+python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); assert p.get("version")==2, p.get("version"); assert p["channels"]==[] and p["patterns"]==[] and p["tracks"]==[]; print("new project ok")' "$NEW"
+
+python3 "$QA_DIR/verify_shots.py" "$OUTDIR/00-project.png" "$OUTDIR/01-closed.png"
+python3 "$QA_DIR/verify_shots.py" "$OUTDIR/00-project.png" "$OUTDIR/03-reopened.png"
+echo "[lifecycle] PASS"

@@ -1,9 +1,11 @@
 mod args;
+mod cmd_channel;
+mod cmd_clip;
 mod cmd_export;
 mod cmd_info;
 mod cmd_notes;
+mod cmd_pattern;
 mod cmd_project;
-mod cmd_scene;
 mod cmd_schema;
 mod cmd_score;
 mod cmd_track;
@@ -46,17 +48,23 @@ fn dispatch(invocation: &Invocation) -> Result<Value, CliError> {
     match invocation.command {
         Command::Info => cmd_info::run(invocation),
         Command::Schema => cmd_schema::run(),
+        Command::ChannelAdd => cmd_channel::add(invocation),
+        Command::ChannelSet => cmd_channel::set(invocation),
+        Command::ChannelDelete => cmd_channel::delete(invocation),
+        Command::PatternAdd => cmd_pattern::add(invocation),
+        Command::PatternSet => cmd_pattern::set(invocation),
+        Command::PatternDelete => cmd_pattern::delete(invocation),
+        Command::TrackAdd => cmd_track::add(invocation),
+        Command::TrackSet => cmd_track::set(invocation),
+        Command::TrackDelete => cmd_track::delete(invocation),
+        Command::ClipAdd => cmd_clip::add(invocation),
+        Command::ClipSet => cmd_clip::set(invocation),
+        Command::ClipDelete => cmd_clip::delete(invocation),
         Command::NotesGet => cmd_notes::get(invocation),
         Command::NotesSet => cmd_notes::set(invocation),
         Command::NotesAdd => cmd_notes::add(invocation),
         Command::NotesTranspose => cmd_notes::transpose(invocation),
         Command::NotesClear => cmd_notes::clear(invocation),
-        Command::SceneAdd => cmd_scene::add(invocation),
-        Command::SceneSet => cmd_scene::set(invocation),
-        Command::SceneDelete => cmd_scene::delete(invocation),
-        Command::TrackAdd => cmd_track::add(invocation),
-        Command::TrackSet => cmd_track::set(invocation),
-        Command::TrackDelete => cmd_track::delete(invocation),
         Command::ProjectSet => cmd_project::set(invocation),
         Command::Export => cmd_export::run(invocation),
         Command::ScoreCheck => cmd_score::check(invocation),

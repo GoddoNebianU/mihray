@@ -1,5 +1,7 @@
-use mihray::midi::{NoteEvent, ParsedMidi};
+use mihray::midi::NoteEvent;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+pub use mihray::arrangement::ScheduledEvent;
 use std::ffi::{c_int, c_void, CString};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -135,20 +137,88 @@ impl Drop for Synth {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ScheduledEvent {
-    pub time: f64,
-    pub track: usize,
-    pub event: NoteEvent,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct TrackState {
+/// 单个 MIDI 通道的乐器与混音状态。`channel` 是 0..=15 的 MIDI 通道号。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChannelState {
     pub program: u8,
     pub volume: f32,
+    pub pan: f32,
     pub muted: bool,
     pub solo: bool,
     pub channel: u8,
+}
+
+fn volume_cc(volume: f32) -> u8 {
+    (volume.clamp(0.0, 1.0) * 127.0).round() as u8
+}
+
+fn pan_cc(pan: f32) -> u8 {
+    (((pan.clamp(-1.0, 1.0) + 1.0) * 0.5) * 127.0).round() as u8
+}
+
+/// 通道可听性：未静音，且在没有独奏时（或自己独奏时）发声。
+fn channel_audible_state(channel: &ChannelState, any_solo: bool) -> bool {
+    !channel.muted && (!any_solo || channel.solo)
+}
+
+/// 一次通道状态变更需要下发的 MIDI 动作（按 MIDI 通道索引）。
+#[derive(Debug, Clone, PartialEq)]
+struct ChannelActions {
+    program: [Option<u8>; 16],
+    volume: [Option<u8>; 16],
+    pan: [Option<u8>; 16],
+    /// 需要 `all_sounds_off` 的通道（被移除或刚变为不可听）。
+    silence: [bool; 16],
+}
+
+impl Default for ChannelActions {
+    fn default() -> Self {
+        Self {
+            program: [None; 16],
+            volume: [None; 16],
+            pan: [None; 16],
+            silence: [false; 16],
+        }
+    }
+}
+
+/// 纯函数：比较前后两份通道表，算出每通道要发送的 program/CC7/CC10 与静音。
+fn plan_channel_actions(
+    previous: &[Option<ChannelState>; 16],
+    next: &[Option<ChannelState>; 16],
+) -> ChannelActions {
+    let any_solo_before = previous
+        .iter()
+        .flatten()
+        .any(|channel| channel.solo);
+    let any_solo_now = next.iter().flatten().any(|channel| channel.solo);
+    let mut actions = ChannelActions::default();
+    for slot in 0..16 {
+        match (previous[slot], next[slot]) {
+            (None, None) => {}
+            (Some(_), None) => actions.silence[slot] = true,
+            (prev, Some(channel)) => {
+                if prev.is_none_or(|prev| prev.program != channel.program) {
+                    actions.program[slot] = Some(channel.program);
+                }
+                let volume = volume_cc(channel.volume);
+                if prev.map(|prev| volume_cc(prev.volume)) != Some(volume) {
+                    actions.volume[slot] = Some(volume);
+                }
+                let pan = pan_cc(channel.pan);
+                if prev.map(|prev| pan_cc(prev.pan)) != Some(pan) {
+                    actions.pan[slot] = Some(pan);
+                }
+                let prev_audible =
+                    prev.is_some_and(|prev| channel_audible_state(&prev, any_solo_before));
+                let now_audible = channel_audible_state(&channel, any_solo_now);
+                if prev_audible && !now_audible {
+                    actions.silence[slot] = true;
+                }
+            }
+        }
+    }
+    actions
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,58 +366,9 @@ struct State {
     duration: f64,
     playing: bool,
     loop_playback: bool,
-    tracks: Vec<TrackState>,
+    channels: [Option<ChannelState>; 16],
     previews: PreviewQueue,
     rendered_samples: u64,
-}
-
-fn removed_channels(previous: &[TrackState], tracks: &[TrackState]) -> [bool; 16] {
-    let mut old = [false; 16];
-    let mut new = [false; 16];
-    for track in previous {
-        old[usize::from(track.channel.min(15))] = true;
-    }
-    for track in tracks {
-        new[usize::from(track.channel.min(15))] = true;
-    }
-    let mut removed = [false; 16];
-    for channel in 0..16 {
-        removed[channel] = old[channel] && !new[channel];
-    }
-    removed
-}
-
-fn track_audible(tracks: &[TrackState], index: usize) -> bool {
-    let Some(track) = tracks.get(index) else {
-        return false;
-    };
-    let any_solo = tracks.iter().any(|track| track.solo);
-    !track.muted && (!any_solo || track.solo)
-}
-
-/// 把每个 scene 的拍时间按工程 BPM 平移到时间线绝对秒，并按时间排序。
-pub fn build_schedule<'a>(
-    scenes: impl IntoIterator<Item = (usize, f64, &'a ParsedMidi)>,
-    project_bpm: f64,
-) -> Vec<ScheduledEvent> {
-    let bpm = if project_bpm.is_finite() && project_bpm > 0.0 {
-        project_bpm
-    } else {
-        120.0
-    };
-    let seconds_per_beat = 60.0 / bpm;
-    let mut events = Vec::new();
-    for (track, start, midi) in scenes {
-        for timed in &midi.events {
-            events.push(ScheduledEvent {
-                time: start + timed.beat * seconds_per_beat,
-                track,
-                event: timed.event.clone(),
-            });
-        }
-    }
-    events.sort_by(|a, b| a.time.total_cmp(&b.time));
-    events
 }
 
 fn events_after(events: &[ScheduledEvent], position: f64) -> usize {
@@ -398,7 +419,7 @@ impl Engine {
             duration: 0.0,
             playing: false,
             loop_playback: false,
-            tracks: Vec::new(),
+            channels: [None; 16],
             previews: PreviewQueue::default(),
             rendered_samples: 0,
         }));
@@ -442,13 +463,10 @@ impl Engine {
                                 && state.events[state.next_event].time < end
                             {
                                 let scheduled = &state.events[state.next_event];
-                                if track_audible(&state.tracks, scheduled.track) {
-                                    let channel = state.tracks[scheduled.track].channel.min(15);
-                                    callback_synth.dispatch(
-                                        usize::from(channel),
-                                        &scheduled.event,
-                                    );
-                                }
+                                callback_synth.dispatch(
+                                    usize::from(scheduled.channel.min(15)),
+                                    &scheduled.event,
+                                );
                                 state.next_event += 1;
                             }
                             state.position = end;
@@ -500,7 +518,7 @@ impl Engine {
         &self,
         events: Vec<ScheduledEvent>,
         duration: f64,
-        tracks: Vec<TrackState>,
+        channels: Vec<ChannelState>,
     ) {
         {
             let mut state = self.state.lock().unwrap();
@@ -509,65 +527,47 @@ impl Engine {
             state.next_event = events_after(&state.events, state.position);
             state.previews.clear();
         }
-        self.apply_tracks(&tracks);
+        self.apply_channels(&channels);
         self.synth.all_sounds_off(None);
     }
 
-    pub fn reload_soundfont(&self, path: &Path, tracks: &[TrackState]) -> Result<(), String> {
+    pub fn reload_soundfont(
+        &self,
+        path: &Path,
+        channels: &[ChannelState],
+    ) -> Result<(), String> {
         self.synth.load_soundfont(path)?;
-        self.state.lock().unwrap().tracks.clear();
-        self.apply_tracks(tracks);
+        self.state.lock().unwrap().channels = [None; 16];
+        self.apply_channels(channels);
         self.synth.all_sounds_off(None);
         Ok(())
     }
 
-    pub fn apply_tracks(&self, tracks: &[TrackState]) {
+    pub fn apply_channels(&self, channels: &[ChannelState]) {
         // 持锁期间只读写缓存状态，FFI 调用必须在释放锁之后进行。
-        let previous = {
+        let (previous, next) = {
             let mut state = self.state.lock().unwrap();
-            let previous = state.tracks.clone();
-            state.tracks = tracks.to_vec();
-            previous
+            let previous = state.channels;
+            let mut next = [None; 16];
+            for channel in channels {
+                next[usize::from(channel.channel.min(15))] = Some(*channel);
+            }
+            state.channels = next;
+            (previous, next)
         };
-        let any_solo_before = previous.iter().any(|track| track.solo);
-        let any_solo_now = tracks.iter().any(|track| track.solo);
-        let mut silenced = [false; 16];
-        for (index, track) in tracks.iter().take(16).enumerate() {
-            let channel = usize::from(track.channel.min(15));
-            let prev = previous.get(index);
-            let prev_channel = prev.map(|prev| usize::from(prev.channel.min(15)));
-            let channel_changed = prev_channel != Some(channel);
-            if channel_changed || prev.is_none_or(|prev| prev.program != track.program) {
-                self.synth.program(channel, track.program);
+        let actions = plan_channel_actions(&previous, &next);
+        for slot in 0..16 {
+            if let Some(program) = actions.program[slot] {
+                self.synth.program(slot, program);
             }
-            let volume = (track.volume.clamp(0.0, 1.0) * 127.0).round() as u8;
-            if channel_changed
-                || prev.is_none_or(|prev| {
-                    (prev.volume.clamp(0.0, 1.0) * 127.0).round() as u8 != volume
-                })
-            {
-                self.synth.cc(channel, 7, volume);
+            if let Some(volume) = actions.volume[slot] {
+                self.synth.cc(slot, 7, volume);
             }
-            if let (Some(prev_channel), true) = (prev_channel, channel_changed) {
-                if prev_channel != channel {
-                    silenced[prev_channel] = true;
-                }
+            if let Some(pan) = actions.pan[slot] {
+                self.synth.cc(slot, 10, pan);
             }
-            let prev_audible =
-                prev.is_some_and(|prev| !prev.muted && (!any_solo_before || prev.solo));
-            let now_audible = !track.muted && (!any_solo_now || track.solo);
-            if prev_audible && !now_audible {
-                silenced[channel] = true;
-            }
-        }
-        for (channel, removed) in removed_channels(&previous, tracks).iter().enumerate() {
-            if *removed {
-                silenced[channel] = true;
-            }
-        }
-        for (channel, silenced) in silenced.iter().enumerate() {
-            if *silenced {
-                self.synth.all_sounds_off(Some(channel));
+            if actions.silence[slot] {
+                self.synth.all_sounds_off(Some(slot));
             }
         }
     }
@@ -666,52 +666,70 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mihray::midi::{TimedEvent, NoteEvent};
 
-    #[test]
-    fn schedule_offsets_scenes_and_sorts_overlaps() {
-        let first = ParsedMidi {
-            events: vec![TimedEvent {
-                time: 2.0,
-                beat: 4.0,
-                event: NoteEvent::NoteOn { key: 60, velocity: 90 },
-            }],
-            duration: 2.0,
-            duration_beats: 4.0,
-            ..Default::default()
-        };
-        let second = ParsedMidi {
-            events: vec![TimedEvent {
-                time: 0.5,
-                beat: 1.0,
-                event: NoteEvent::NoteOff { key: 62 },
-            }],
-            duration: 0.5,
-            duration_beats: 1.0,
-            ..Default::default()
-        };
-        let events = build_schedule([(0, 10.0, &first), (1, 10.0, &second)], 120.0);
-        assert_eq!(events.len(), 2);
-        assert!((events[0].time - 10.5).abs() < 1e-9);
-        assert_eq!(events[0].track, 1);
-        assert!((events[1].time - 12.0).abs() < 1e-9);
-        assert_eq!(events[1].track, 0);
+    fn channel(channel: u8, muted: bool, solo: bool) -> ChannelState {
+        ChannelState {
+            program: 0,
+            volume: 0.8,
+            pan: 0.0,
+            muted,
+            solo,
+            channel,
+        }
     }
 
     #[test]
-    fn schedule_uses_project_bpm_not_file_time() {
-        let midi = ParsedMidi {
-            events: vec![TimedEvent {
-                time: 99.0,
-                beat: 1.0,
-                event: NoteEvent::NoteOn { key: 60, velocity: 90 },
-            }],
-            ..Default::default()
-        };
-        let slow = build_schedule([(0, 2.0, &midi)], 60.0);
-        let fast = build_schedule([(0, 2.0, &midi)], 120.0);
-        assert!((slow[0].time - 3.0).abs() < 1e-9);
-        assert!((fast[0].time - 2.5).abs() < 1e-9);
+    fn channel_audibility_matrix_respects_solo() {
+        let plain = channel(0, false, false);
+        let muted = channel(0, true, false);
+        let solo = channel(0, false, true);
+        let muted_solo = channel(0, true, true);
+        assert!(channel_audible_state(&plain, false));
+        assert!(!channel_audible_state(&muted, false));
+        assert!(channel_audible_state(&solo, false));
+        assert!(!channel_audible_state(&muted_solo, false));
+        assert!(!channel_audible_state(&plain, true));
+        assert!(!channel_audible_state(&muted, true));
+        assert!(channel_audible_state(&solo, true));
+        assert!(!channel_audible_state(&muted_solo, true));
+    }
+
+    #[test]
+    fn plan_dispatches_per_midi_channel_slot() {
+        let mut next = [None; 16];
+        next[3] = Some(ChannelState {
+            program: 40,
+            volume: 1.0,
+            pan: -1.0,
+            muted: false,
+            solo: false,
+            channel: 3,
+        });
+        let actions = plan_channel_actions(&[None; 16], &next);
+        for slot in 0..16 {
+            if slot == 3 {
+                assert_eq!(actions.program[slot], Some(40));
+                assert_eq!(actions.volume[slot], Some(127));
+                assert_eq!(actions.pan[slot], Some(0));
+            } else {
+                assert_eq!(actions.program[slot], None);
+                assert_eq!(actions.volume[slot], None);
+                assert_eq!(actions.pan[slot], None);
+            }
+        }
+    }
+
+    #[test]
+    fn plan_silences_removed_and_newly_inaudible_channels() {
+        let mut previous = [None; 16];
+        previous[2] = Some(channel(2, false, false));
+        previous[5] = Some(channel(5, false, false));
+        let mut next = [None; 16];
+        next[5] = Some(channel(5, true, false));
+        let actions = plan_channel_actions(&previous, &next);
+        assert!(actions.silence[2], "removed channel must be silenced");
+        assert!(actions.silence[5], "newly inaudible channel must be silenced");
+        assert!(!actions.silence[0]);
     }
 
     #[test]
@@ -790,23 +808,6 @@ mod tests {
     }
 
     #[test]
-    fn removed_channels_uses_channel_identity_not_trailing_index() {
-        let track = |channel: u8| TrackState {
-            program: 0,
-            volume: 0.8,
-            muted: false,
-            solo: false,
-            channel,
-        };
-        let previous = vec![track(0), track(1), track(2)];
-        let after_middle_delete = vec![track(0), track(2)];
-        let removed = removed_channels(&previous, &after_middle_delete);
-        assert!(!removed[0]);
-        assert!(removed[1], "deleted middle channel 1 must be silenced");
-        assert!(!removed[2], "surviving channel 2 must not be silenced");
-    }
-
-    #[test]
     fn zero_length_preview_turns_off_in_same_block() {
         let mut previews = PreviewQueue::default();
         previews.on(2, 60, 100, 0);
@@ -829,9 +830,9 @@ mod tests {
     #[test]
     fn seek_uses_first_event_after_position() {
         let events = vec![
-            ScheduledEvent { time: 1.0, track: 0, event: NoteEvent::NoteOn { key: 60, velocity: 100 } },
-            ScheduledEvent { time: 2.0, track: 0, event: NoteEvent::NoteOff { key: 60 } },
-            ScheduledEvent { time: 3.0, track: 0, event: NoteEvent::NoteOn { key: 62, velocity: 100 } },
+            ScheduledEvent { time: 1.0, channel: 0, event: NoteEvent::NoteOn { key: 60, velocity: 100 } },
+            ScheduledEvent { time: 2.0, channel: 0, event: NoteEvent::NoteOff { key: 60 } },
+            ScheduledEvent { time: 3.0, channel: 0, event: NoteEvent::NoteOn { key: 62, velocity: 100 } },
         ];
         // 事件恰好落在 position 上时不应被跳过（time >= position）。
         assert_eq!(events_after(&events, 0.0), 0);
@@ -846,8 +847,8 @@ mod tests {
     #[test]
     fn seek_at_zero_keeps_first_note_on() {
         let events = vec![
-            ScheduledEvent { time: 0.0, track: 0, event: NoteEvent::NoteOn { key: 60, velocity: 100 } },
-            ScheduledEvent { time: 1.0, track: 0, event: NoteEvent::NoteOff { key: 60 } },
+            ScheduledEvent { time: 0.0, channel: 0, event: NoteEvent::NoteOn { key: 60, velocity: 100 } },
+            ScheduledEvent { time: 1.0, channel: 0, event: NoteEvent::NoteOff { key: 60 } },
         ];
         // Stop() -> seek(0.0) -> Play() 不能丢掉 t=0 的音符。
         assert_eq!(events_after(&events, 0.0), 0);
@@ -856,8 +857,8 @@ mod tests {
     #[test]
     fn seek_between_events_skips_earlier() {
         let events = vec![
-            ScheduledEvent { time: 1.0, track: 0, event: NoteEvent::NoteOn { key: 60, velocity: 100 } },
-            ScheduledEvent { time: 2.0, track: 0, event: NoteEvent::NoteOff { key: 60 } },
+            ScheduledEvent { time: 1.0, channel: 0, event: NoteEvent::NoteOn { key: 60, velocity: 100 } },
+            ScheduledEvent { time: 2.0, channel: 0, event: NoteEvent::NoteOff { key: 60 } },
         ];
         assert_eq!(events_after(&events, 0.5), 0);
         assert_eq!(events_after(&events, 1.0 + 1e-9), 1);

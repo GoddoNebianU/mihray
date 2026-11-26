@@ -1,3 +1,4 @@
+pub mod arrangement;
 pub mod midi;
 pub mod project;
 pub mod render;
