@@ -1,5 +1,10 @@
 # mihray
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![egui](https://img.shields.io/badge/egui-0.35-1F6FEB)](https://github.com/emilk/egui)
+[![FluidSynth](https://img.shields.io/badge/FluidSynth-audio-6A5ACD)](https://www.fluidsynth.org/)
+
 mihray 是一个 FL Studio 风格的编曲软件，用 Rust 写的。它有一个桌面界面（egui），外加一个给脚本和 AI 用的命令行工具。
 
 界面负责播放和编辑；命令行工具直接读写工程文件。两者可以同时开着——命令行一改，界面会在 100 毫秒内自动刷新。命令行不碰声卡，但能把整段音乐离线导出成 WAV 或 MP3。
