@@ -267,6 +267,7 @@ struct DawApp {
     export_path: String,
     export_format: AudioFormat,
     export_job: Option<mpsc::Receiver<Result<render::RenderReport, String>>>,
+    open_picker: Option<mpsc::Receiver<Option<PathBuf>>>,
     export_status: Option<String>,
     export_failed: bool,
     last_watch: Instant,
@@ -317,6 +318,7 @@ impl DawApp {
             export_path: "export.wav".to_owned(),
             export_format: AudioFormat::Wav,
             export_job: None,
+            open_picker: None,
             export_status: None,
             export_failed: false,
             last_watch: Instant::now(),
@@ -399,6 +401,7 @@ impl eframe::App for DawApp {
             square_corners(&ctx);
         }
         self.poll_export();
+        self.poll_open_picker(&ctx);
         self.watch();
         // 编辑器刚记录了新的音符步骤：项目重做栈失效，保持撤销/重做线性。
         if self.history_clock.take_editor_write() {

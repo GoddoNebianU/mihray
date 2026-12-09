@@ -18,15 +18,14 @@ $X click 47 145
 sleep 0.8
 $SHOT "$OUTDIR/01-closed.png" "$OUTDIR/state.env"
 
-# File -> Open Project -> type the fixture path -> confirm.
+# File -> Open Project opens the desktop portal file chooser, answered here by
+# portal-stub.py (started by run.sh before KWin claims the portal bus name).
 $X click 20 10
 sleep 0.3
 $X click 47 57
-sleep 0.6
-$SHOT "$OUTDIR/02-open-dialog.png" "$OUTDIR/state.env"
-$X click 480 394
-sleep 0.8
+sleep 1.2
 $SHOT "$OUTDIR/03-reopened.png" "$OUTDIR/state.env"
+grep -q '^responded ' "$OUTDIR/portal-stub.log"
 
 # File -> New Project -> accept the prefilled new project path.
 NEW="$(dirname "$PROJECT")/new-project.json"
@@ -43,5 +42,7 @@ test -f "$NEW"
 python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); assert p.get("version")==2, p.get("version"); assert p["channels"]==[] and p["patterns"]==[] and p["tracks"]==[]; print("new project ok")' "$NEW"
 
 python3 "$QA_DIR/verify_shots.py" "$OUTDIR/00-project.png" "$OUTDIR/01-closed.png"
-python3 "$QA_DIR/verify_shots.py" "$OUTDIR/00-project.png" "$OUTDIR/03-reopened.png"
+# The reopened project view must replace the welcome screen after Open.
+python3 "$QA_DIR/verify_shots.py" "$OUTDIR/01-closed.png" "$OUTDIR/03-reopened.png"
+test "$(stat -c%s "$OUTDIR/03-reopened.png")" -gt $(( $(stat -c%s "$OUTDIR/01-closed.png") * 2 ))
 echo "[lifecycle] PASS"

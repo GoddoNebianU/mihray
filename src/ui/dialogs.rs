@@ -36,7 +36,6 @@ pub struct ExportState {
 
 pub enum Dialog {
     New(PathState),
-    Open(PathState),
     SaveAs(PathState),
     Settings(SettingsState),
     Export(ExportState),
@@ -137,21 +136,6 @@ pub fn show(app: &mut DawApp, ctx: &egui::Context) {
                         Err(error) => {
                             state.error = Some(error);
                             app.dialog = Some(Dialog::New(state));
-                        }
-                    }
-                }
-            }
-        }
-        Dialog::Open(mut state) => {
-            match path_modal(ctx, "打开工程", "工程文件路径", &mut state, false) {
-                ModalAction::Open => app.dialog = Some(Dialog::Open(state)),
-                ModalAction::Cancel => {}
-                ModalAction::Confirm => {
-                    match app.open_project_path(PathBuf::from(state.path.trim())) {
-                        Ok(()) => {}
-                        Err(error) => {
-                            state.error = Some(error);
-                            app.dialog = Some(Dialog::Open(state));
                         }
                     }
                 }

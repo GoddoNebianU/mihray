@@ -2,6 +2,8 @@ use super::dialogs::{Dialog, ExportState, PathState, SettingsState};
 use super::props::{ChannelDialog, ClipDialog, PatternDialog, TrackDialog};
 use crate::DawApp;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::TryRecvError;
+use std::time::Duration;
 
 impl DawApp {
     pub(crate) fn default_project_dir(&self) -> PathBuf {
@@ -22,12 +24,53 @@ impl DawApp {
     }
 
     pub(crate) fn open_open_dialog(&mut self) {
-        let path = self
+        if self.open_picker.is_some() {
+            return;
+        }
+        let directory = self.picker_directory();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_title("打开工程")
+                .add_filter("工程", &["json"])
+                .set_directory(directory)
+                .pick_file();
+            let _ = sender.send(picked);
+        });
+        self.open_picker = Some(receiver);
+    }
+
+    pub(crate) fn poll_open_picker(&mut self, ctx: &eframe::egui::Context) {
+        let picked = self
+            .open_picker
+            .as_ref()
+            .map(std::sync::mpsc::Receiver::try_recv);
+        match picked {
+            Some(Ok(Some(path))) => {
+                self.open_picker = None;
+                if let Err(error) = self.open_project_path(path) {
+                    self.error = Some(error);
+                }
+            }
+            Some(Ok(None)) | Some(Err(TryRecvError::Disconnected)) => self.open_picker = None,
+            Some(Err(TryRecvError::Empty)) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            None => {}
+        }
+    }
+
+    fn picker_directory(&self) -> PathBuf {
+        let directory = self
             .project_path
             .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| "project.json".to_owned());
-        self.dialog = Some(Dialog::Open(PathState::new(path, false)));
+            .and_then(|path| path.parent())
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&directory))
+            .unwrap_or(directory)
     }
 
     pub(crate) fn open_save_as_dialog(&mut self) {

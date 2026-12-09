@@ -158,6 +158,7 @@ export MIHRAY_QA_SOCKET="$SOCKET"
 
 KWIN_PID=""
 APP_PID=""
+PORTAL_STUB_PID=""
 
 pid_alive() { kill -0 "$1" 2>/dev/null; }
 
@@ -202,6 +203,9 @@ cleanup() {
     if [[ -n "${KWIN_PID:-}" ]] && pid_alive "$KWIN_PID" && kwin_pid_matches "$KWIN_PID"; then
         term_then_kill "$KWIN_PID"
     fi
+    if [[ -n "${PORTAL_STUB_PID:-}" ]] && pid_alive "$PORTAL_STUB_PID"; then
+        term_then_kill "$PORTAL_STUB_PID"
+    fi
 
     rm -f "$SOCKET_PATH" "$SOCKET_PATH.lock"
     exit "$rc"
@@ -209,6 +213,22 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "[qa] artifacts: $OUTDIR"
+
+# The file chooser is a desktop-portal dialog owned by the compositor's
+# session, which the nested harness cannot capture or drive. Claim
+# org.freedesktop.portal.Desktop before KWin can activate the real portal, and
+# answer OpenFile with the fixture so File -> Open still tests the app's real
+# portal request path end to end.
+if [[ "$SCENARIO" == "lifecycle" ]]; then
+    python3 "$SCRIPT_DIR/portal-stub.py" "$PROJECT_FILE" \
+        >"$OUTDIR/portal-stub.log" 2>&1 &
+    PORTAL_STUB_PID=$!
+    for _ in $(seq 1 50); do
+        grep -q '^ready$' "$OUTDIR/portal-stub.log" 2>/dev/null && break
+        sleep 0.1
+    done
+fi
+
 echo "[qa] starting nested KWin (socket $SOCKET, virtual 1440x900)"
 
 env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u XAUTHORITY \
