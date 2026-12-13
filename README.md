@@ -11,6 +11,14 @@ mihray 是一个 FL Studio 风格的编曲软件，用 Rust 写的。它有一�
 
 界面目前只有中文。
 
+![播放列表：左侧通道机架和图案库，右侧两条泳道上的片段与播放头](screenshots/playlist.png)
+
+| 混音器 | 钢琴卷帘 |
+| --- | --- |
+| ![混音器：每个通道一条通道条，可调音量、声像、静音、独奏和奏法](screenshots/mixer.png) | ![钢琴卷帘：音符按 MIDI 通道着色，下方是力度条](screenshots/piano-roll.png) |
+
+![工程设置对话框：调号下拉框和 SoundFont 路径](screenshots/dialogs.png)
+
 ## 先把程序跑起来
 
 需要 Rust、FluidSynth 开发库和一个 SoundFont。Debian/Ubuntu 上：
