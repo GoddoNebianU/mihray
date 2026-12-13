@@ -11,9 +11,9 @@ X="python3 $QA_DIR/xin.py"
 sleep 1
 
 # Ensure the playlist is visible, then open the first clip's pattern in the roll.
-$X click 25 57
+$X click 25 78
 sleep 0.5
-$X dclick 560 144
+$X dclick 560 178
 sleep 0.8
 
 # Hover the key before the baseline screenshot so hover is identical in all frames;

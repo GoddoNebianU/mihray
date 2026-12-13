@@ -15,11 +15,11 @@ $SHOT "$OUTDIR/00-initial.png" "$OUTDIR/state.env"
 
 # Zoom in three times, then drag the horizontal scrollbar far right so the
 # clip's start moves left of the lane's left edge (into the gutter space).
-$X click 566 83
-$X click 566 83
-$X click 566 83
+$X click 585 107
+$X click 585 107
+$X click 585 107
 sleep 0.5
-$X drag 700 692 1150 692
+$X drag 700 670 1150 670
 $X move 1200 600
 sleep 0.5
 $SHOT "$OUTDIR/01-scrolled.png" "$OUTDIR/state.env"

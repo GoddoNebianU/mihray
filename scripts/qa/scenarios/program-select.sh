@@ -16,12 +16,14 @@ $SHOT "$OUTDIR/00-program.png" "$OUTDIR/state.env"
 # channel row. The popup item coordinate below assumes the dropdown opens
 # directly beneath the combo — calibrate both points on the first run if the
 # layout shifts.
-$X click 100 130
+$X click 100 184
 sleep 0.5
 $SHOT "$OUTDIR/01-dropdown.png" "$OUTDIR/state.env"
 
 # Second popup item = "2 Bright Piano", i.e. program index 1.
-$X click 100 168
+$X move 100 257
+sleep 0.4
+$X click 100 257
 sleep 0.8
 $SHOT "$OUTDIR/02-selected.png" "$OUTDIR/state.env"
 

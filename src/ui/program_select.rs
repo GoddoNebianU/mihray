@@ -1,8 +1,9 @@
 //! Human-readable GM program / drum-kit selector shared by the channel rack,
 //! mixer strip, and Channel Properties dialog.
 
+use super::theme;
 use crate::program_label;
-use eframe::egui;
+use eframe::egui::{self, RichText};
 use mihray::project::clamp_program_for_channel;
 use std::hash::Hasher;
 
@@ -35,7 +36,11 @@ pub fn program_combo(
     let id = egui::Id::new(("program-combo", hasher.finish()));
 
     egui::ComboBox::from_id_salt(id)
-        .selected_text(program_label(midi_channel, *program))
+        .selected_text(
+            RichText::new(program_label(midi_channel, *program))
+                .size(theme::FONT_BODY)
+                .color(theme::color::TEXT),
+        )
         .width(width)
         .show_ui(ui, |ui| {
             egui::ScrollArea::vertical()

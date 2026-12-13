@@ -15,7 +15,7 @@ $SHOT "$OUTDIR/00-before.png" "$OUTDIR/state.env"
 cp "$PROJECT" "$OUTDIR/00-before.json"
 
 # Patterns "−" targets the selected pattern (the fixture selects the first one).
-$X click 117 344
+$X click 320 533
 sleep 1.0
 $SHOT "$OUTDIR/01-confirm-modal.png" "$OUTDIR/state.env"
 
@@ -27,7 +27,9 @@ if python3 "$QA_DIR/crop_diff.py" "$OUTDIR/00-before.png" "$OUTDIR/01-confirm-mo
 fi
 
 # 确定 is the red modal button (headless layout puts its center at 489,389).
-$X click 490 394
+$X move 798 404
+sleep 0.4
+$X click 798 404
 sleep 0.8
 $SHOT "$OUTDIR/02-deleted.png" "$OUTDIR/state.env"
 cp "$PROJECT" "$OUTDIR/02-deleted.json"
@@ -53,7 +55,7 @@ print(f"[pattern-delete] pattern {deleted_id} and its clips are gone")
 PY
 
 # Patterns "+" adds a pattern and must not create any clip.
-$X click 95 344
+$X click 288 533
 sleep 0.6
 $SHOT "$OUTDIR/03-readded.png" "$OUTDIR/state.env"
 

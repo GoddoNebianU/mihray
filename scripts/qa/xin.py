@@ -15,6 +15,7 @@ Commands:
   origin                         print "x y" window origin on root
   pointer                        print pointer root/window coords + button mask
   focus                          print X input focus window id
+  resize W H                     resize the client window
   backend                        print xtest|fake|warp input backend
   move X Y
   click X Y | rclick X Y | mclick X Y | dclick X Y
@@ -89,6 +90,8 @@ x11.XWarpPointer.argtypes = [
     c_int,
 ]
 x11.XWarpPointer.restype = c_int
+x11.XResizeWindow.argtypes = [c_void_p, c_ulong, c_uint, c_uint]
+x11.XResizeWindow.restype = c_int
 
 xtst.XTestFakeMotionEvent.argtypes = [c_void_p, c_int, c_int, c_int, c_ulong]
 xtst.XTestFakeMotionEvent.restype = c_int
@@ -128,6 +131,13 @@ def origin():
         dpy, wid, root, 0, 0, ctypes.byref(x), ctypes.byref(y), ctypes.byref(child)
     )
     return (x.value, y.value) if ok else (0, 0)
+
+
+def resize(width, height):
+    """Resize the app window (client area) so reflow can be checked."""
+    x11.XResizeWindow(dpy, window_id(), int(width), int(height))
+    flush()
+    sync()
 
 
 def query_pointer():
@@ -505,6 +515,10 @@ def main():
         print(f"0x{input_focus():x}")
     elif cmd == "backend":
         print(backend_name())
+    elif cmd == "resize":
+        if len(a) < 2:
+            raise SystemExit("resize needs WIDTH HEIGHT")
+        resize(int(a[0]), int(a[1]))
     elif cmd == "move":
         move(*parse_coords(a, local))
     elif cmd == "click":

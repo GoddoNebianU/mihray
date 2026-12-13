@@ -1,6 +1,9 @@
 use super::props::{self, ChannelDialog, ClipDialog, PatternDialog, PropsResult, TrackDialog};
+use super::theme;
+use super::widgets::controls::{self, FooterAction};
+use super::widgets::{self, panel};
 use crate::DawApp;
-use eframe::egui::{self, Color32, Id};
+use eframe::egui::{self, Id};
 use mihray::project;
 use mihray::render::AudioFormat;
 use std::path::PathBuf;
@@ -54,9 +57,18 @@ enum ModalAction {
     Confirm,
 }
 
-fn error_label(ui: &mut egui::Ui, error: &Option<String>) {
+impl From<FooterAction> for ModalAction {
+    fn from(action: FooterAction) -> Self {
+        match action {
+            FooterAction::Cancel => ModalAction::Cancel,
+            FooterAction::Confirm => ModalAction::Confirm,
+        }
+    }
+}
+
+fn error_banner(ui: &mut egui::Ui, error: &Option<String>) {
     if let Some(error) = error {
-        ui.colored_label(Color32::from_rgb(235, 100, 100), error);
+        widgets::feedback::error_banner(ui, error);
     }
 }
 
@@ -68,29 +80,31 @@ fn path_modal(
     allow_overwrite: bool,
 ) -> ModalAction {
     let mut action = ModalAction::Open;
-    let modal = egui::Modal::new(Id::new(("path-modal", title))).show(ctx, |ui| {
-        ui.set_width(440.0);
-        ui.heading(title);
-        ui.label(label);
-        let response =
-            ui.add(egui::TextEdit::singleline(&mut state.path).desired_width(f32::INFINITY));
-        if !state.focus_requested {
-            state.focus_requested = true;
-            response.request_focus();
-        }
-        if allow_overwrite {
-            ui.checkbox(&mut state.overwrite, "覆盖已存在的工程文件");
-        }
-        error_label(ui, &state.error);
-        ui.horizontal(|ui| {
-            if ui.button("取消").clicked() {
-                action = ModalAction::Cancel;
+    let modal = egui::Modal::new(Id::new(("path-modal", title)))
+        .frame(theme::frame_modal())
+        .show(ctx, |ui| {
+            ui.set_width(theme::DIALOG_WIDTH);
+            controls::dialog_title(ui, title, Some(label));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut state.path).desired_width(f32::INFINITY));
+            if !state.focus_requested {
+                state.focus_requested = true;
+                response.request_focus();
             }
-            if ui.button("确定").clicked() {
-                action = ModalAction::Confirm;
+            if allow_overwrite {
+                ui.add_space(theme::SPACE_XS);
+                ui.checkbox(&mut state.overwrite, "覆盖已存在的工程文件");
+            }
+            if state.error.is_some() {
+                ui.add_space(theme::SPACE_SM);
+                error_banner(ui, &state.error);
+            }
+            if let Some(footer) =
+                controls::dialog_footer(ui, "确定", allow_overwrite && state.overwrite)
+            {
+                action = footer.into();
             }
         });
-    });
     if modal.backdrop_response.clicked() && matches!(action, ModalAction::Open) {
         action = ModalAction::Cancel;
     }
@@ -99,22 +113,20 @@ fn path_modal(
 
 fn confirm_modal(ctx: &egui::Context, title: &str, message: &str) -> ModalAction {
     let mut action = ModalAction::Open;
-    let modal = egui::Modal::new(Id::new(("confirm-modal", title))).show(ctx, |ui| {
-        ui.set_width(420.0);
-        ui.heading(title);
-        ui.label(message);
-        ui.horizontal(|ui| {
-            if ui.button("取消").clicked() {
-                action = ModalAction::Cancel;
-            }
-            if ui
-                .add(egui::Button::new("确定").fill(Color32::from_rgb(150, 60, 60)))
-                .clicked()
-            {
-                action = ModalAction::Confirm;
+    let modal = egui::Modal::new(Id::new(("confirm-modal", title)))
+        .frame(theme::frame_modal())
+        .show(ctx, |ui| {
+            ui.set_width(420.0);
+            controls::dialog_title(ui, title, None);
+            ui.label(
+                egui::RichText::new(message)
+                    .size(theme::FONT_BODY)
+                    .color(theme::color::TEXT_SECONDARY),
+            );
+            if let Some(footer) = controls::dialog_footer(ui, "确定", true) {
+                action = footer.into();
             }
         });
-    });
     if modal.backdrop_response.clicked() && matches!(action, ModalAction::Open) {
         action = ModalAction::Cancel;
     }
@@ -158,16 +170,20 @@ pub fn show(app: &mut DawApp, ctx: &egui::Context) {
         }
         Dialog::Settings(mut state) => {
             let mut action = ModalAction::Open;
-            let modal = egui::Modal::new(Id::new("project-settings")).show(ctx, |ui| {
-                ui.set_width(460.0);
-                ui.heading("工程设置");
-                egui::Grid::new("settings-grid")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        ui.label("调号");
+            let modal = egui::Modal::new(Id::new("project-settings"))
+                .frame(theme::frame_modal())
+                .show(ctx, |ui| {
+                    ui.set_width(theme::DIALOG_WIDTH);
+                    controls::dialog_title(
+                        ui,
+                        "工程设置",
+                        Some("调号用于 ScoreScript；SoundFont 路径按工程目录解析。"),
+                    );
+                    panel::form_grid(ui, "settings-grid", |ui| {
+                        panel::field_label(ui, "调号");
                         egui::ComboBox::from_id_salt("settings-key")
                             .selected_text(state.key.clone())
+                            .width(220.0)
                             .show_ui(ui, |ui| {
                                 for key in project::KEY_SIGNATURES {
                                     ui.selectable_value(&mut state.key, key.to_owned(), key);
@@ -175,23 +191,21 @@ pub fn show(app: &mut DawApp, ctx: &egui::Context) {
                             });
                         ui.end_row();
 
-                        ui.label("SoundFont");
+                        panel::field_label(ui, "SoundFont");
                         ui.add(
                             egui::TextEdit::singleline(&mut state.soundfont)
                                 .desired_width(f32::INFINITY),
                         );
                         ui.end_row();
                     });
-                error_label(ui, &state.error);
-                ui.horizontal(|ui| {
-                    if ui.button("取消").clicked() {
-                        action = ModalAction::Cancel;
+                    if state.error.is_some() {
+                        ui.add_space(theme::SPACE_SM);
+                        error_banner(ui, &state.error);
                     }
-                    if ui.button("应用").clicked() {
-                        action = ModalAction::Confirm;
+                    if let Some(footer) = controls::dialog_footer(ui, "应用", false) {
+                        action = footer.into();
                     }
                 });
-            });
             if modal.backdrop_response.clicked() && matches!(action, ModalAction::Open) {
                 action = ModalAction::Cancel;
             }
@@ -211,38 +225,36 @@ pub fn show(app: &mut DawApp, ctx: &egui::Context) {
         }
         Dialog::Export(mut state) => {
             let mut action = ModalAction::Open;
-            let modal = egui::Modal::new(Id::new("export-audio")).show(ctx, |ui| {
-                ui.set_width(460.0);
-                ui.heading("导出音频");
-                egui::Grid::new("export-grid")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        ui.label("输出文件");
+            let modal = egui::Modal::new(Id::new("export-audio"))
+                .frame(theme::frame_modal())
+                .show(ctx, |ui| {
+                    ui.set_width(theme::DIALOG_WIDTH);
+                    controls::dialog_title(
+                        ui,
+                        "导出音频",
+                        Some("相对路径按工程目录解析；MP3 需要系统 ffmpeg。"),
+                    );
+                    panel::form_grid(ui, "export-grid", |ui| {
+                        panel::field_label(ui, "输出文件");
                         ui.add(
                             egui::TextEdit::singleline(&mut state.path)
                                 .desired_width(f32::INFINITY),
                         );
                         ui.end_row();
-                        ui.label("格式");
+                        panel::field_label(ui, "格式");
                         egui::ComboBox::from_id_salt("export-dialog-format")
                             .selected_text(state.format.label())
+                            .width(140.0)
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(&mut state.format, AudioFormat::Wav, "WAV");
                                 ui.selectable_value(&mut state.format, AudioFormat::Mp3, "MP3");
                             });
                         ui.end_row();
                     });
-                ui.label("相对路径按工程目录解析；MP3 需要系统 ffmpeg。");
-                ui.horizontal(|ui| {
-                    if ui.button("取消").clicked() {
-                        action = ModalAction::Cancel;
-                    }
-                    if ui.button("开始导出").clicked() {
-                        action = ModalAction::Confirm;
+                    if let Some(footer) = controls::dialog_footer(ui, "开始导出", false) {
+                        action = footer.into();
                     }
                 });
-            });
             if modal.backdrop_response.clicked() && matches!(action, ModalAction::Open) {
                 action = ModalAction::Cancel;
             }
@@ -257,9 +269,8 @@ pub fn show(app: &mut DawApp, ctx: &egui::Context) {
             }
         }
         Dialog::ConfirmDeleteChannel { id, name } => {
-            let message = format!(
-                "删除通道「{name}」只移除工程元数据；pattern 中的音符仍保留在 .mid 文件里。"
-            );
+            let message =
+                format!("删除通道「{name}」只移除元数据；音符仍保留在 .mid 文件里。");
             match confirm_modal(ctx, "删除通道", &message) {
                 ModalAction::Open => {
                     app.dialog = Some(Dialog::ConfirmDeleteChannel { id, name });
@@ -269,9 +280,8 @@ pub fn show(app: &mut DawApp, ctx: &egui::Context) {
             }
         }
         Dialog::ConfirmDeletePattern { id, name } => {
-            let message = format!(
-                "删除 pattern「{name}」会同时移除时间线上引用它的 clip；.mid 文件保留在磁盘上。"
-            );
+            let message =
+                format!("删除 pattern「{name}」会移除其 clip；.mid 文件仍保留。");
             match confirm_modal(ctx, "删除 Pattern", &message) {
                 ModalAction::Open => {
                     app.dialog = Some(Dialog::ConfirmDeletePattern { id, name });
@@ -353,5 +363,14 @@ mod tests {
             },
         );
         assert_eq!(out, Some(ModalAction::Open));
+    }
+
+    #[test]
+    fn footer_actions_map_to_dialog_actions() {
+        assert_eq!(ModalAction::from(FooterAction::Cancel), ModalAction::Cancel);
+        assert_eq!(
+            ModalAction::from(FooterAction::Confirm),
+            ModalAction::Confirm
+        );
     }
 }

@@ -5,10 +5,11 @@ use super::playlist_geometry::{
 };
 use super::playlist_model::RowData;
 use super::playlist_paint;
+use super::theme;
 use crate::ui::clip_color;
 use crate::DawApp;
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Id, Rect, Sense, Stroke,
+    self, pos2, vec2, Align2, CursorIcon, FontId, Id, Rect, Sense, Stroke,
 };
 
 const EDGE_SLOP: f32 = 7.0;
@@ -126,17 +127,17 @@ pub fn interact(
             let color = clip_color(&app.project, row.linked_channel, clip_row.clip.pattern);
             let muted = clip_row.clip.muted;
             let fill = if muted {
-                color.gamma_multiply(0.22)
+                color.gamma_multiply(0.16)
             } else {
-                color.gamma_multiply(0.5)
+                color.gamma_multiply(0.32)
             };
             let body_painter = painter.with_clip_rect(lane);
             body_painter.rect_filled(rect, 0.0, fill);
             if let Some(parsed) = app.patterns.get(&clip_row.clip.pattern) {
                 let note_color = if muted {
-                    Color32::from_rgb(140, 143, 150)
+                    theme::color::TEXT_MUTED
                 } else {
-                    Color32::from_rgb(238, 241, 246)
+                    theme::color::TEXT
                 };
                 for bar in clip_thumbnail_rects(
                     rect,
@@ -155,9 +156,9 @@ pub fn interact(
                 Stroke::new(
                     if selected { 2.0 } else { 1.0 },
                     if selected {
-                        Color32::WHITE
+                        theme::color::ACCENT
                     } else {
-                        color.gamma_multiply(0.6)
+                        color.gamma_multiply(0.9)
                     },
                 ),
                 egui::StrokeKind::Inside,
@@ -175,7 +176,7 @@ pub fn interact(
                 Align2::LEFT_TOP,
                 name,
                 FontId::proportional(11.0),
-                Color32::WHITE,
+                theme::color::TEXT,
             );
             if clip_row.clip.muted {
                 text_painter.text(
@@ -183,7 +184,7 @@ pub fn interact(
                     Align2::RIGHT_TOP,
                     "M",
                     FontId::proportional(10.0),
-                    Color32::from_gray(220),
+                    theme::color::TEXT_SECONDARY,
                 );
             }
 

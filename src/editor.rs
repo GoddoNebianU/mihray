@@ -11,6 +11,8 @@ use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, FontId, Key, Modifiers, PointerButton, Pos2, Rect,
     Sense, Stroke, StrokeKind, Vec2,
 };
+use crate::ui::theme::{self, color, note, piano};
+use crate::ui::widgets::{controls, panel};
 use mihray::midi::MidiNote;
 use mihray::project::Articulation;
 use std::collections::BTreeMap;
@@ -54,48 +56,6 @@ const MIN_LENGTH: f64 = 1.0 / 32.0;
 const SLIVER: f64 = 1.0 / 64.0;
 const DEFAULT_NOTE_LENGTH: f64 = 1.0;
 
-const PLAYHEAD_COLOR: Color32 = Color32::from_rgb(255, 90, 90);
-
-const PANEL_BG: Color32 = Color32::from_rgb(0x15, 0x15, 0x19);
-const GRID_BG: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1f);
-const ROW_BLACK: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x23);
-const ROW_WHITE: Color32 = Color32::from_rgb(0x24, 0x24, 0x2a);
-const RULER_BG: Color32 = Color32::from_rgb(0x2a, 0x2a, 0x31);
-const RULER_TEXT: Color32 = Color32::from_rgb(0xb9, 0xb9, 0xc4);
-const LANE_BG: Color32 = Color32::from_rgb(0x16, 0x16, 0x1a);
-const SPLITTER_BG: Color32 = Color32::from_rgb(0x2d, 0x2d, 0x35);
-const SPLITTER_HOVER: Color32 = Color32::from_rgb(0x3e, 0x3e, 0x4a);
-const WHITE_KEY: Color32 = Color32::from_rgb(0xd8, 0xd8, 0xd8);
-const BLACK_KEY: Color32 = Color32::from_rgb(0x2a, 0x2a, 0x2e);
-const WHITE_KEY_TEXT: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
-const BLACK_KEY_TEXT: Color32 = Color32::from_rgb(0xdd, 0xdd, 0xdd);
-
-const ROW_LINE: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 12);
-const ROW_LINE_STRONG: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 26);
-const SUB_LINE: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 9);
-const BEAT_LINE: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 19);
-const BAR_LINE: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 38);
-const NOTE_BORDER: Color32 = Color32::from_rgb(12, 12, 16);
-
-/// 按 MIDI 通道固定分配的 16 色调色板。同一通道的音符永远同色。
-const CHANNEL_PALETTE: [Color32; 16] = [
-    Color32::from_rgb(0x7a, 0x9c, 0xff),
-    Color32::from_rgb(0xff, 0x8a, 0x5c),
-    Color32::from_rgb(0x6d, 0xd4, 0x8a),
-    Color32::from_rgb(0xe0, 0x6c, 0xc8),
-    Color32::from_rgb(0xff, 0xd1, 0x66),
-    Color32::from_rgb(0x59, 0xc9, 0xd6),
-    Color32::from_rgb(0xff, 0x7b, 0x8f),
-    Color32::from_rgb(0xa6, 0x8b, 0xff),
-    Color32::from_rgb(0x8f, 0xc7, 0xff),
-    Color32::from_rgb(0xff, 0xa6, 0x4d),
-    Color32::from_rgb(0x9d, 0xe0, 0x6b),
-    Color32::from_rgb(0xef, 0x8f, 0xb8),
-    Color32::from_rgb(0x58, 0xd1, 0xa8),
-    Color32::from_rgb(0xc9, 0x9b, 0x6a),
-    Color32::from_rgb(0x86, 0xa8, 0xff),
-    Color32::from_rgb(0xd0, 0xd0, 0xe0),
-];
 
 /// 非活动通道的音符淡出系数，让当前编辑通道保持醒目。
 const INACTIVE_CHANNEL_DIM: f32 = 0.32;
@@ -690,52 +650,84 @@ impl EditorState {
 
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 3.0);
         ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
-        if !ui.visuals().dark_mode {
-            *ui.visuals_mut() = egui::Visuals::dark();
-        }
         let full_area = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(full_area, 0.0, PANEL_BG);
+        ui.painter().rect_filled(full_area, 0.0, color::BG);
 
         // ---- 工具栏第一行 ----
         ui.horizontal(|ui| {
-            ui.strong(&self.name);
-            ui.separator();
-            if ui.button("▶ 播放场景").clicked() {
+            ui.label(
+                egui::RichText::new(&self.name)
+                    .size(theme::FONT_TITLE)
+                    .strong()
+                    .color(color::TEXT),
+            );
+            panel::badge(ui, "钢琴卷帘");
+            ui.add_space(theme::SPACE_XS);
+            if ui
+                .add(egui::Button::new("▶ 播放场景").min_size(egui::vec2(0.0, theme::CONTROL_COMPACT)))
+                .clicked()
+            {
                 action.play_scene = true;
             }
-            if ui.button("关闭").clicked() {
+            if ui
+                .add(egui::Button::new("关闭").min_size(egui::vec2(0.0, theme::CONTROL_COMPACT)))
+                .clicked()
+            {
                 action.close = true;
             }
             ui.separator();
             let can_undo = self.undo_available;
             if ui
-                .add_enabled(can_undo, egui::Button::new("撤销"))
+                .add_enabled(
+                    can_undo,
+                    egui::Button::new("撤销").min_size(egui::vec2(0.0, theme::CONTROL_COMPACT)),
+                )
                 .clicked()
             {
                 action.undo = true;
             }
             let can_redo = self.redo_available;
             if ui
-                .add_enabled(can_redo, egui::Button::new("重做"))
+                .add_enabled(
+                    can_redo,
+                    egui::Button::new("重做").min_size(egui::vec2(0.0, theme::CONTROL_COMPACT)),
+                )
                 .clicked()
             {
                 action.redo = true;
             }
+            ui.separator();
+            if ui
+                .add(egui::Button::new("全选").min_size(egui::vec2(0.0, theme::CONTROL_COMPACT)))
+                .clicked()
+            {
+                self.select_all();
+            }
+            if ui
+                .add(egui::Button::new("取消").min_size(egui::vec2(0.0, theme::CONTROL_COMPACT)))
+                .clicked()
+            {
+                self.clear_selection();
+            }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                ui.label(format!(
-                    "{:.1} BPM · {} PPQ · {} 音符",
-                    self.bpm,
-                    self.ppq,
-                    self.notes.len()
-                ));
+                panel::numeric(
+                    ui,
+                    format!(
+                        "{:.1} BPM · {} PPQ · {} 音符",
+                        self.bpm,
+                        self.ppq,
+                        self.notes.len()
+                    ),
+                );
             });
         });
+        panel::hairline(ui);
 
         // ---- 工具栏第二行（工具条） ----
         let mut fit_requested = false;
         ui.horizontal_wrapped(|ui| {
             for tool in ALL_TOOLS {
-                let response = ui.selectable_label(self.tool == tool, tool.label());
+                let response = controls::chip_tab(ui, self.tool == tool, tool.label());
                 if response.clicked() {
                     self.tool = tool;
                 }
@@ -743,14 +735,14 @@ impl EditorState {
             }
             if !self.channels.is_empty() {
                 ui.separator();
-                ui.label("通道");
+                ui.label(egui::RichText::new("通道").size(theme::FONT_SMALL).color(color::TEXT_MUTED));
                 let mut selected = self.selected_channel;
                 let active_name = self
                     .active_channel()
                     .map(|channel| channel.name.clone())
                     .unwrap_or_else(|| format!("Ch {}", self.selected_channel + 1));
                 egui::ComboBox::from_id_salt("piano-roll-channel")
-                    .width(150.0)
+                    .width(132.0)
                     .selected_text(format!("{active_name} · Ch {}", selected + 1))
                     .show_ui(ui, |ui| {
                         for channel in &self.channels {
@@ -773,7 +765,7 @@ impl EditorState {
                 if let Some(current_articulation) = current_articulation {
                     let mut articulation = current_articulation;
                     egui::ComboBox::from_id_salt("piano-roll-articulation")
-                        .width(110.0)
+                        .width(96.0)
                         .selected_text(articulation.label())
                         .show_ui(ui, |ui| {
                             for candidate in Articulation::ALL {
@@ -786,9 +778,9 @@ impl EditorState {
                 }
             }
             ui.separator();
-            ui.label("吸附");
+            ui.label(egui::RichText::new("吸附").size(theme::FONT_SMALL).color(color::TEXT_MUTED));
             egui::ComboBox::from_id_salt("piano-roll-snap")
-                .width(74.0)
+                .width(64.0)
                 .selected_text(snap_label(self.snap))
                 .show_ui(ui, |ui| {
                     for (label, value) in SNAP_OPTIONS {
@@ -796,22 +788,25 @@ impl EditorState {
                     }
                 });
             ui.separator();
-            ui.label("水平");
-            if ui.small_button("-").clicked() {
+            ui.label(egui::RichText::new("水平").size(theme::FONT_SMALL).color(color::TEXT_MUTED));
+            if controls::icon_button(ui, "-", "水平缩小").clicked() {
                 self.pixels_per_beat = (self.pixels_per_beat / 1.25).clamp(MIN_PPB, MAX_PPB);
             }
-            if ui.small_button("+").clicked() {
+            if controls::icon_button(ui, "+", "水平放大").clicked() {
                 self.pixels_per_beat = (self.pixels_per_beat * 1.25).clamp(MIN_PPB, MAX_PPB);
             }
-            if ui.small_button("适配").clicked() {
+            if ui
+                .add(egui::Button::new("适配").min_size(egui::vec2(0.0, theme::CONTROL_COMPACT)))
+                .clicked()
+            {
                 fit_requested = true;
             }
             ui.separator();
-            ui.label("垂直");
-            if ui.small_button("-").clicked() {
+            ui.label(egui::RichText::new("垂直").size(theme::FONT_SMALL).color(color::TEXT_MUTED));
+            if controls::icon_button(ui, "-", "垂直缩小").clicked() {
                 self.key_height = (self.key_height / 1.2).clamp(MIN_KEY_HEIGHT, MAX_KEY_HEIGHT);
             }
-            if ui.small_button("+").clicked() {
+            if controls::icon_button(ui, "+", "垂直放大").clicked() {
                 self.key_height = (self.key_height * 1.2).clamp(MIN_KEY_HEIGHT, MAX_KEY_HEIGHT);
             }
             ui.separator();
@@ -819,14 +814,8 @@ impl EditorState {
                 .on_hover_text("显示底部力度事件窗");
             ui.toggle_value(&mut self.show_ghosts, "幽灵")
                 .on_hover_text("显示其他轨道/场景的音符作为参考");
-            ui.separator();
-            if ui.button("全选").clicked() {
-                self.select_all();
-            }
-            if ui.button("取消").clicked() {
-                self.clear_selection();
-            }
         });
+        panel::hairline(ui);
 
         // ---- 画布布局 ----
         let area = ui.available_rect_before_wrap();
@@ -837,7 +826,7 @@ impl EditorState {
                 Align2::CENTER_CENTER,
                 "窗口太小，无法显示钢琴卷帘",
                 FontId::proportional(13.0),
-                Color32::from_gray(160),
+                color::TEXT_MUTED,
             );
             action.preview_offs = std::mem::take(&mut self.preview_off_queue);
             action.previews = std::mem::take(&mut self.preview_queue);
@@ -2262,6 +2251,7 @@ impl EditorState {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
+            .frame(theme::frame_modal())
             .default_pos(props.anchor)
             .show(ctx, |ui| {
                 let Some(note) = self.notes.get_mut(props.index) else {
@@ -2369,7 +2359,7 @@ impl EditorState {
         velocity_bars: &[(usize, Rect)],
         now: f64,
     ) {
-        ui.painter().rect_filled(zones.area, 0.0, PANEL_BG);
+        ui.painter().rect_filled(zones.area, 0.0, color::BG);
         self.paint_ruler(ui, zones, view, playhead_beats);
         self.paint_grid(ui, zones, view, hover_key, ghosts);
         self.paint_notes(ui, zones, view, hovered_note, hover_pos);
@@ -2383,16 +2373,16 @@ impl EditorState {
 
     fn paint_hscroll(&self, ui: &egui::Ui, zones: &Zones, view: View) {
         let painter = ui.painter().with_clip_rect(zones.hscroll);
-        painter.rect_filled(zones.hscroll, 0.0, PANEL_BG);
+        painter.rect_filled(zones.hscroll, 0.0, color::BG);
         let track = Rect::from_min_max(
             Pos2::new(zones.hscroll.left(), zones.hscroll.top() + 3.0),
             Pos2::new(zones.hscroll.right(), zones.hscroll.bottom() - 3.0),
         );
-        painter.rect_filled(track, 0.0, LANE_BG);
+        painter.rect_filled(track, 0.0, piano::LANE_BG);
         painter.rect_stroke(
             track,
             0.0,
-            Stroke::new(1.0, Color32::from_rgb(0x10, 0x10, 0x14)),
+            Stroke::new(1.0, piano::ANCHOR),
             StrokeKind::Inside,
         );
 
@@ -2401,19 +2391,19 @@ impl EditorState {
         let hovered = ui.rect_contains_pointer(zones.hscroll);
         let dragging = matches!(self.gesture, Some(Gesture::Scrollbar { .. }));
         let fill = if dragging || hovered {
-            SPLITTER_HOVER
+            piano::SPLITTER_HOVER
         } else {
-            Color32::from_rgb(0x4a, 0x4a, 0x58)
+            color::BORDER_STRONG
         };
         painter.rect_filled(thumb, 0.0, fill);
     }
 
     fn paint_ruler(&self, ui: &egui::Ui, zones: &Zones, view: View, playhead_beats: f64) {
         let painter = ui.painter().with_clip_rect(zones.ruler);
-        painter.rect_filled(zones.ruler, 0.0, RULER_BG);
+        painter.rect_filled(zones.ruler, 0.0, piano::RULER_BG);
         painter.line_segment(
             [zones.ruler.left_bottom(), zones.ruler.right_bottom()],
-            Stroke::new(1.0, Color32::from_rgb(0x3a, 0x3a, 0x44)),
+            Stroke::new(1.0, color::BORDER),
         );
 
         let visible_beats = (view.grid.width() / view.ppb) as f64;
@@ -2430,9 +2420,9 @@ impl EditorState {
                 let is_bar = beat.rem_euclid(4) == 0;
                 let tick_h = if is_bar { 8.0 } else { 3.0 };
                 let color = if is_bar {
-                    Color32::from_gray(150)
+                    color::TEXT_MUTED
                 } else {
-                    Color32::from_gray(90)
+                    color::BORDER
                 };
                 painter.line_segment(
                     [
@@ -2447,7 +2437,7 @@ impl EditorState {
                         Align2::LEFT_TOP,
                         format!("{}", beat / 4 + 1),
                         FontId::proportional(10.0),
-                        RULER_TEXT,
+                        color::TEXT_MUTED,
                     );
                 }
             }
@@ -2463,7 +2453,7 @@ impl EditorState {
                         Pos2::new(x, zones.ruler.bottom() - 8.0),
                         Pos2::new(x, zones.ruler.bottom()),
                     ],
-                    Stroke::new(2.0, PLAYHEAD_COLOR),
+                    Stroke::new(2.0, color::PLAYHEAD),
                 );
             }
         }
@@ -2478,7 +2468,7 @@ impl EditorState {
         ghosts: &[GhostNote],
     ) {
         let painter = ui.painter().with_clip_rect(zones.grid);
-        painter.rect_filled(zones.grid, 0.0, GRID_BG);
+        painter.rect_filled(zones.grid, 0.0, piano::GRID_BG);
 
         // 可见音高行（128 键从下往上编号）。
         let low_key = view.key_at(zones.grid.bottom()).clamp(0, 127);
@@ -2491,7 +2481,7 @@ impl EditorState {
                 Vec2::new(zones.grid.width(), view.key_height),
             );
             let black = is_black_key(key as u8);
-            let mut fill = if black { ROW_BLACK } else { ROW_WHITE };
+            let mut fill = if black { piano::ROW_BLACK } else { piano::ROW_WHITE };
             if hover_key == Some(key) {
                 fill = fill.gamma_multiply(1.22);
             }
@@ -2500,7 +2490,7 @@ impl EditorState {
             let strong = key.rem_euclid(12) == 0 || key.rem_euclid(12) == 5;
             painter.line_segment(
                 [row.left_bottom(), row.right_bottom()],
-                Stroke::new(1.0, if strong { ROW_LINE_STRONG } else { ROW_LINE }),
+                Stroke::new(1.0, if strong { piano::ROW_LINE_STRONG } else { piano::ROW_LINE }),
             );
             key -= 1;
         }
@@ -2523,11 +2513,11 @@ impl EditorState {
             let is_beat = (beat - rounded).abs() < 1e-6;
             let is_bar = is_beat && (rounded as i64).rem_euclid(4) == 0;
             let (width, color) = if is_bar {
-                (1.2, BAR_LINE)
+                (1.2, piano::BAR_LINE)
             } else if is_beat {
-                (1.0, BEAT_LINE)
+                (1.0, piano::BEAT_LINE)
             } else {
-                (1.0, SUB_LINE)
+                (1.0, piano::SUB_LINE)
             };
             painter.line_segment(
                 [
@@ -2565,7 +2555,7 @@ impl EditorState {
 
         painter.line_segment(
             [zones.grid.left_top(), zones.grid.left_bottom()],
-            Stroke::new(1.0, Color32::from_rgb(0x10, 0x10, 0x14)),
+            Stroke::new(1.0, piano::ANCHOR),
         );
     }
 
@@ -2607,7 +2597,7 @@ impl EditorState {
                     StrokeKind::Inside,
                 );
             } else {
-                painter.rect_stroke(rect, 0.0, Stroke::new(1.0, NOTE_BORDER), StrokeKind::Inside);
+                painter.rect_stroke(rect, 0.0, Stroke::new(1.0, piano::NOTE_BORDER), StrokeKind::Inside);
             }
 
             if rect.width() > 26.0 && view.key_height >= 10.0 {
@@ -2652,7 +2642,7 @@ impl EditorState {
                 Pos2::new(x, zones.grid.top()),
                 Pos2::new(x, zones.grid.bottom()),
             ],
-            Stroke::new(1.5, PLAYHEAD_COLOR),
+            Stroke::new(1.5, color::PLAYHEAD),
         );
     }
 
@@ -2665,7 +2655,7 @@ impl EditorState {
         now: f64,
     ) {
         let painter = ui.painter().with_clip_rect(zones.keys);
-        painter.rect_filled(zones.keys, 0.0, PANEL_BG);
+        painter.rect_filled(zones.keys, 0.0, color::BG);
 
         let hover_key = if ui.rect_contains_pointer(zones.keys) {
             hover_pos.map(|pos| view.key_at(pos.y).clamp(0, 127))
@@ -2689,9 +2679,9 @@ impl EditorState {
                 .key_flash
                 .is_some_and(|(flash_key, until)| flash_key == key as u8 && now < until);
             let mut white_fill = if hovered {
-                WHITE_KEY.gamma_multiply(0.9)
+                piano::WHITE_KEY.gamma_multiply(0.9)
             } else {
-                WHITE_KEY
+                piano::WHITE_KEY
             };
             if held {
                 white_fill = if black {
@@ -2705,9 +2695,9 @@ impl EditorState {
             painter.rect_filled(row, 0.0, white_fill);
             if black {
                 let mut black_fill = if hovered {
-                    BLACK_KEY.gamma_multiply(1.6)
+                    piano::BLACK_KEY.gamma_multiply(1.6)
                 } else {
-                    BLACK_KEY
+                    piano::BLACK_KEY
                 };
                 if held {
                     black_fill = self.color;
@@ -2721,12 +2711,12 @@ impl EditorState {
                 painter.rect_filled(key_rect, 0.0, black_fill);
                 painter.line_segment(
                     [key_rect.right_top(), key_rect.right_bottom()],
-                    Stroke::new(1.0, Color32::from_rgb(0x10, 0x10, 0x14)),
+                    Stroke::new(1.0, piano::ANCHOR),
                 );
             }
             painter.line_segment(
                 [row.left_bottom(), row.right_bottom()],
-                Stroke::new(1.0, Color32::from_rgb(0x7c, 0x7c, 0x84)),
+                Stroke::new(1.0, color::BORDER_STRONG),
             );
             if self.last_key == key as u8 {
                 painter.rect_filled(
@@ -2745,9 +2735,9 @@ impl EditorState {
                     format!("C{}", key / 12 - 1),
                     FontId::proportional(10.0),
                     if black {
-                        BLACK_KEY_TEXT
+                        piano::BLACK_KEY_TEXT
                     } else {
-                        WHITE_KEY_TEXT
+                        piano::WHITE_KEY_TEXT
                     },
                 );
             }
@@ -2756,7 +2746,7 @@ impl EditorState {
 
         painter.line_segment(
             [zones.keys.right_top(), zones.keys.right_bottom()],
-            Stroke::new(1.5, Color32::from_rgb(0x10, 0x10, 0x14)),
+            Stroke::new(1.5, piano::ANCHOR),
         );
     }
 
@@ -2766,11 +2756,11 @@ impl EditorState {
         painter.rect_filled(
             zones.splitter,
             0.0,
-            if hovered { SPLITTER_HOVER } else { SPLITTER_BG },
+            if hovered { piano::SPLITTER_HOVER } else { piano::SPLITTER_BG },
         );
         painter.line_segment(
             [zones.splitter.left_top(), zones.splitter.right_top()],
-            Stroke::new(1.0, Color32::from_rgb(0x14, 0x14, 0x18)),
+            Stroke::new(1.0, piano::ANCHOR),
         );
         let center = zones.splitter.center();
         painter.line_segment(
@@ -2781,9 +2771,9 @@ impl EditorState {
             Stroke::new(
                 2.0,
                 if hovered {
-                    Color32::from_gray(200)
+                    color::TEXT
                 } else {
-                    Color32::from_gray(110)
+                    color::TEXT_MUTED
                 },
             ),
         );
@@ -2800,18 +2790,18 @@ impl EditorState {
             return;
         }
         let painter = ui.painter().with_clip_rect(zones.area);
-        painter.rect_filled(zones.velocity_label, 0.0, PANEL_BG);
-        painter.rect_filled(zones.velocity, 0.0, LANE_BG);
+        painter.rect_filled(zones.velocity_label, 0.0, color::BG);
+        painter.rect_filled(zones.velocity, 0.0, piano::LANE_BG);
         painter.line_segment(
             [zones.velocity.left_top(), zones.velocity.right_top()],
-            Stroke::new(1.0, Color32::from_rgb(0x10, 0x10, 0x14)),
+            Stroke::new(1.0, piano::ANCHOR),
         );
         painter.line_segment(
             [
                 zones.velocity_label.right_top(),
                 zones.velocity_label.right_bottom(),
             ],
-            Stroke::new(1.0, Color32::from_rgb(0x10, 0x10, 0x14)),
+            Stroke::new(1.0, piano::ANCHOR),
         );
 
         let lane = ui.painter().with_clip_rect(zones.velocity);
@@ -2825,9 +2815,9 @@ impl EditorState {
                 Stroke::new(
                     1.0,
                     if guide == 100 {
-                        Color32::from_rgba_unmultiplied_const(255, 255, 255, 22)
+                        piano::GUIDE_STRONG
                     } else {
-                        Color32::from_rgba_unmultiplied_const(255, 255, 255, 9)
+                        piano::GUIDE
                     },
                 ),
             );
@@ -2866,7 +2856,7 @@ impl EditorState {
             Align2::LEFT_TOP,
             "Velocity",
             FontId::proportional(10.0),
-            Color32::from_gray(150),
+            color::TEXT_MUTED,
         );
         if let Some(index) = hovered_velocity {
             if let Some(note) = self.notes.get(index) {
@@ -2875,7 +2865,7 @@ impl EditorState {
                     Align2::LEFT_TOP,
                     format!("{}", note.velocity),
                     FontId::proportional(11.0),
-                    Color32::from_gray(205),
+                    color::TEXT_SECONDARY,
                 );
             }
         }
@@ -2938,14 +2928,14 @@ impl EditorState {
                 painter.rect_filled(
                     rect,
                     0.0,
-                    Color32::from_rgba_unmultiplied_const(160, 180, 220, 24),
+                    piano::OVERLAY_FILL,
                 );
                 painter.rect_stroke(
                     rect,
                     0.0,
                     Stroke::new(
                         1.0,
-                        Color32::from_rgba_unmultiplied_const(200, 215, 245, 120),
+                        piano::OVERLAY_STROKE,
                     ),
                     StrokeKind::Inside,
                 );
@@ -2979,9 +2969,9 @@ impl EditorState {
                         Stroke::new(
                             if active { 1.5 } else { 1.0 },
                             if active {
-                                Color32::from_rgb(255, 210, 120)
+                                piano::CUT_ACTIVE
                             } else {
-                                Color32::from_rgba_unmultiplied_const(255, 255, 255, 80)
+                                piano::CUT_IDLE
                             },
                         ),
                     );
@@ -3407,7 +3397,7 @@ fn ghost_fill(color: Color32) -> Color32 {
 }
 
 fn channel_color(midi_channel: u8) -> Color32 {
-    CHANNEL_PALETTE[midi_channel as usize % CHANNEL_PALETTE.len()]
+    note::PALETTE[midi_channel as usize % note::PALETTE.len()]
 }
 
 /// 活动通道音符使用全彩；其他通道按固定系数淡出。

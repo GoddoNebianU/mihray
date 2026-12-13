@@ -20,12 +20,16 @@ pub mod program_select;
 pub mod props;
 pub mod props_apply;
 pub mod shell;
+pub mod theme;
 pub mod undo;
 pub mod watch;
+pub mod widgets;
 
-use crate::{DawApp, TRACK_COLORS};
-use eframe::egui::{self, Color32};
+use crate::DawApp;
+use eframe::egui::{self, Align, Layout, RichText};
 use mihray::project::Project;
+use theme::color;
+use widgets::feedback::export_tone;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MainView {
@@ -42,11 +46,12 @@ impl MainView {
     }
 }
 
-pub fn clip_color(project: &Project, linked_channel: Option<u32>, pattern_id: u32) -> Color32 {
+pub fn clip_color(project: &Project, linked_channel: Option<u32>, pattern_id: u32) -> egui::Color32 {
+    let track_colors = color::TRACK_COLORS;
     let index = linked_channel
         .and_then(|id| project.channels.iter().position(|channel| channel.id == id))
         .unwrap_or(pattern_id as usize);
-    TRACK_COLORS[index % TRACK_COLORS.len()]
+    track_colors[index % track_colors.len()]
 }
 
 pub fn status_bar(app: &mut DawApp, ui: &mut egui::Ui) {
@@ -56,20 +61,30 @@ pub fn status_bar(app: &mut DawApp, ui: &mut egui::Ui) {
             .as_ref()
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "未打开工程".to_owned());
-        ui.label(path);
-        if let Some(status) = &app.export_status {
-            ui.separator();
-            let color = if app.export_failed {
-                Color32::from_rgb(235, 100, 100)
-            } else {
-                Color32::from_gray(190)
-            };
-            ui.colored_label(color, status);
-        }
-        if let Some(error) = &app.error {
-            ui.separator();
-            ui.colored_label(Color32::from_rgb(235, 100, 100), error);
-        }
+        ui.add(
+            egui::Label::new(
+                RichText::new(path)
+                    .size(theme::FONT_SMALL)
+                    .color(color::TEXT_MUTED),
+            )
+            .truncate(),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if let Some(error) = &app.error {
+                ui.label(
+                    RichText::new(format!("⚠ {error}"))
+                        .size(theme::FONT_SMALL)
+                        .color(color::ERROR),
+                );
+            }
+            if let Some(status) = &app.export_status {
+                widgets::feedback::tone_chip(
+                    ui,
+                    status,
+                    export_tone(app.export_failed, app.export_job.is_some()),
+                );
+            }
+        });
     });
 }
 
@@ -93,15 +108,13 @@ mod tests {
             ],
             ..Project::default()
         };
-        assert_eq!(
-            clip_color(&project, Some(9), 0),
-            TRACK_COLORS[1 % TRACK_COLORS.len()]
-        );
+        let colors = color::TRACK_COLORS;
+        assert_eq!(clip_color(&project, Some(9), 0), colors[1 % colors.len()]);
         assert_eq!(
             clip_color(&project, Some(404), 3),
-            TRACK_COLORS[3 % TRACK_COLORS.len()]
+            colors[3 % colors.len()]
         );
-        assert_eq!(clip_color(&project, None, 0), TRACK_COLORS[0]);
+        assert_eq!(clip_color(&project, None, 0), colors[0]);
     }
 
     #[test]

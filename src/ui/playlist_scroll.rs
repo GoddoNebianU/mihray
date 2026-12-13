@@ -1,7 +1,8 @@
 use super::playlist_geometry::{
     scrollbar_beat_at_x, scrollbar_beat_from_drag, scrollbar_thumb_rect, SCROLLBAR_MIN_THUMB,
 };
-use eframe::egui::{self, pos2, vec2, Color32, Id, Rect, Sense};
+use super::theme::color;
+use eframe::egui::{self, pos2, vec2, CornerRadius, Id, Rect, Sense};
 
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollDrag {
@@ -24,9 +25,14 @@ pub fn handle_hscroll(
     total: f64,
 ) {
     let painter = ui.painter();
-    painter.rect_filled(track, 0.0, Color32::from_rgb(20, 22, 26));
+    painter.rect_filled(track, 0.0, color::SUNKEN);
     let thumb = scrollbar_thumb_rect(track, *left_beat, visible, total);
-    painter.rect_filled(thumb, 0.0, Color32::from_gray(90));
+    let thumb_fill = if ui.rect_contains_pointer(track) {
+        color::BORDER_STRONG
+    } else {
+        color::BORDER
+    };
+    painter.rect_filled(thumb, CornerRadius::same(2), thumb_fill);
     let response = ui.interact(track, Id::new("playlist-hscroll"), Sense::click_and_drag());
     if response.drag_started() {
         if let Some(pos) = response.interact_pointer_pos() {
@@ -69,9 +75,14 @@ pub fn handle_vscroll(
     content_h: f32,
 ) {
     let painter = ui.painter();
-    painter.rect_filled(track, 0.0, Color32::from_rgb(20, 22, 26));
+    painter.rect_filled(track, 0.0, color::SUNKEN);
     let (thumb, max_scroll) = vertical_thumb(track, *scroll_y, content_h);
-    painter.rect_filled(thumb, 0.0, Color32::from_gray(90));
+    let thumb_fill = if ui.rect_contains_pointer(track) {
+        color::BORDER_STRONG
+    } else {
+        color::BORDER
+    };
+    painter.rect_filled(thumb, CornerRadius::same(2), thumb_fill);
     let response = ui.interact(track, Id::new("playlist-vscroll"), Sense::click_and_drag());
     if response.drag_started() {
         if let Some(pos) = response.interact_pointer_pos() {

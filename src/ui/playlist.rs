@@ -146,6 +146,9 @@ pub fn show(app: &mut DawApp, ui: &mut egui::Ui) {
             app.playlist.ppb,
             visible,
         );
+        if rows.is_empty() {
+            playlist_paint::paint_empty_lane(painter, lane);
+        }
     }
 
     let layout = playlist_interact::Layout {

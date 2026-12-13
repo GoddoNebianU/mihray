@@ -1,6 +1,8 @@
 use super::playlist_geometry::{effective_len, snap_beat, MIN_CLIP_BEATS, MIN_PATTERN_BEATS};
+use super::theme::color;
+use super::widgets::{controls, panel};
 use crate::DawApp;
-use eframe::egui;
+use eframe::egui::{self, RichText};
 use mihray::project::Clip;
 
 const BEAT_EPSILON: f64 = 1e-9;
@@ -23,13 +25,21 @@ pub struct ClipDrag {
 
 pub fn toolbar(app: &mut DawApp, ui: &mut egui::Ui, total_beats: f64) {
     ui.horizontal(|ui| {
-        ui.strong("播放列表");
-        if ui.button("+ 轨道").clicked() {
+        ui.label(
+            RichText::new("播放列表")
+                .size(super::theme::FONT_HEADING)
+                .color(color::TEXT),
+        );
+        ui.add_space(super::theme::SPACE_XS);
+        if controls::toolbar_button(ui, "+ 轨道").clicked() {
             app.add_track();
         }
         let can_clip = app.selected_track.is_some() && app.selected_pattern.is_some();
         if ui
-            .add_enabled(can_clip, egui::Button::new("+ Clip"))
+            .add_enabled(
+                can_clip,
+                egui::Button::new("+ Clip").min_size(egui::vec2(0.0, super::theme::CONTROL_COMPACT)),
+            )
             .clicked()
         {
             if let Err(error) = app.add_clip_to_selected() {
@@ -37,26 +47,36 @@ pub fn toolbar(app: &mut DawApp, ui: &mut egui::Ui, total_beats: f64) {
             }
         }
         ui.separator();
-        if ui.small_button("−").on_hover_text("缩小").clicked() {
+        if controls::icon_button(ui, "−", "缩小").clicked() {
             app.playlist.zoom_by(0.8);
         }
-        if ui.small_button("+").on_hover_text("放大").clicked() {
+        if controls::icon_button(ui, "+", "放大").clicked() {
             app.playlist.zoom_by(1.25);
         }
-        if ui.small_button("适应").clicked() {
+        if controls::toolbar_button(ui, "适应").clicked() {
             app.playlist.fit(total_beats.max(MIN_PATTERN_BEATS));
         }
-        ui.label(format!("{:.0} ppb", app.playlist.ppb));
-        ui.separator();
-        if let Some(pattern) = app
-            .selected_pattern
-            .and_then(|id| app.project.patterns.iter().find(|pattern| pattern.id == id))
-        {
-            ui.label(format!("画笔: {}", pattern.name));
-        } else {
-            ui.label("画笔: 未选择 pattern");
-        }
+        panel::numeric(ui, format!("{:.0} ppb", app.playlist.ppb));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(pattern) = app
+                .selected_pattern
+                .and_then(|id| app.project.patterns.iter().find(|pattern| pattern.id == id))
+            {
+                ui.label(
+                    RichText::new(format!("画笔 {}", pattern.name))
+                        .size(super::theme::FONT_SMALL)
+                        .color(color::TEXT_SECONDARY),
+                );
+            } else {
+                ui.label(
+                    RichText::new("未选择 pattern")
+                        .size(super::theme::FONT_SMALL)
+                        .color(color::TEXT_MUTED),
+                );
+            }
+        });
     });
+    panel::hairline(ui);
 }
 
 pub fn apply_drag(app: &mut DawApp, drag: &ClipDrag, pointer_beat: f64, alt: bool) -> bool {

@@ -5,7 +5,7 @@ mod timeline;
 mod ui;
 
 use editor::{EditorAction, EditorState};
-use eframe::egui::{self, Color32};
+use eframe::egui;
 use engine::{ChannelState, Engine};
 use mihray::midi::ParsedMidi;
 use mihray::project::{self, fingerprint, resolve, Fingerprint, Project};
@@ -154,16 +154,6 @@ pub(crate) const GM_NAMES: [&str; 128] = [
     "Gunshot",
 ];
 
-const TRACK_COLORS: [Color32; 8] = [
-    Color32::from_rgb(70, 130, 200),
-    Color32::from_rgb(190, 110, 80),
-    Color32::from_rgb(90, 165, 110),
-    Color32::from_rgb(170, 100, 170),
-    Color32::from_rgb(190, 160, 70),
-    Color32::from_rgb(70, 165, 170),
-    Color32::from_rgb(200, 100, 130),
-    Color32::from_rgb(120, 130, 200),
-];
 
 pub(crate) const DRUM_KITS: [&str; 9] = [
     "Standard",
@@ -375,22 +365,6 @@ fn install_cjk_font(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-fn square_corners(ctx: &egui::Context) {
-    ctx.all_styles_mut(|style| {
-        let visuals = &mut style.visuals;
-        visuals.window_corner_radius = egui::CornerRadius::ZERO;
-        visuals.menu_corner_radius = egui::CornerRadius::ZERO;
-        for widget in [
-            &mut visuals.widgets.noninteractive,
-            &mut visuals.widgets.inactive,
-            &mut visuals.widgets.hovered,
-            &mut visuals.widgets.active,
-            &mut visuals.widgets.open,
-        ] {
-            widget.corner_radius = egui::CornerRadius::ZERO;
-        }
-    });
-}
 
 impl eframe::App for DawApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -398,7 +372,7 @@ impl eframe::App for DawApp {
         if !self.fonts_installed {
             self.fonts_installed = true;
             install_cjk_font(&ctx);
-            square_corners(&ctx);
+            ui::theme::apply(&ctx);
         }
         self.poll_export();
         self.poll_open_picker(&ctx);
@@ -429,20 +403,29 @@ impl eframe::App for DawApp {
             }
         }
 
-        egui::Panel::top("menubar").show(ui, |ui| {
-            ui::menubar::show(self, ui);
-        });
-        egui::Panel::top("transport").show(ui, |ui| {
-            self.transport(ui);
-        });
-        egui::Panel::top("tabs").show(ui, |ui| {
-            self.tabs(ui);
-        });
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui::status_bar(self, ui);
-        });
+        egui::Panel::top("menubar")
+            .frame(ui::theme::frame_bar())
+            .show(ui, |ui| {
+                ui::menubar::show(self, ui);
+            });
+        egui::Panel::top("transport")
+            .frame(ui::theme::frame_bar())
+            .show(ui, |ui| {
+                self.transport(ui);
+            });
+        egui::Panel::top("tabs")
+            .frame(ui::theme::frame_tabs())
+            .show(ui, |ui| {
+                self.tabs(ui);
+            });
+        egui::Panel::bottom("status")
+            .frame(ui::theme::frame_status())
+            .show(ui, |ui| {
+                ui::status_bar(self, ui);
+            });
         if self.project_path.is_some() {
             egui::Panel::left("browser")
+                .frame(ui::theme::frame_panel())
                 .default_size(340.0)
                 .show(ui, |ui| {
                     ui::browser::show(self, ui);
@@ -471,7 +454,13 @@ impl eframe::App for DawApp {
             editor.set_undo_availability(undo_available, redo_available);
         }
         let mut editor_action = EditorAction::default();
-        egui::CentralPanel::default_margins().show(ui, |ui| {
+        egui::CentralPanel::default_margins()
+            .frame(
+                egui::Frame::new()
+                    .fill(ui::theme::color::BG)
+                    .inner_margin(egui::Margin::symmetric(8, 6)),
+            )
+            .show(ui, |ui| {
             if let Some(editor) = editor_taken.as_mut() {
                 editor_action = editor.show_at_with_ghosts(ui, position, scene_start_seconds, &[]);
             } else if self.project_path.is_none() {

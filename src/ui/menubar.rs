@@ -4,6 +4,9 @@ use crate::DawApp;
 use eframe::egui::{self, Button};
 
 pub fn show(app: &mut DawApp, ui: &mut egui::Ui) {
+    // 菜单是 chrome，不是内容控件：用 20px 行高保持顶部紧凑。
+    ui.spacing_mut().interact_size.y = 20.0;
+    ui.spacing_mut().button_padding = egui::vec2(6.0, 1.0);
     egui::MenuBar::new().ui(ui, |ui| {
         file_menu(app, ui);
         edit_menu(app, ui);
@@ -14,14 +17,22 @@ pub fn show(app: &mut DawApp, ui: &mut egui::Ui) {
     });
 }
 
+fn item(ui: &mut egui::Ui, text: &str, shortcut: Option<&str>) -> egui::Response {
+    let mut button = Button::new(text);
+    if let Some(shortcut) = shortcut {
+        button = button.shortcut_text(shortcut);
+    }
+    ui.add(button)
+}
+
 fn file_menu(app: &mut DawApp, ui: &mut egui::Ui) {
     ui.menu_button("File", |ui| {
         let open = app.project_path.is_some();
-        if ui.button("New Project…").clicked() {
+        if item(ui, "New Project…", None).clicked() {
             app.open_new_dialog();
             ui.close();
         }
-        if ui.button("Open Project…").clicked() {
+        if item(ui, "Open Project…", None).clicked() {
             app.open_open_dialog();
             ui.close();
         }
@@ -45,7 +56,7 @@ fn file_menu(app: &mut DawApp, ui: &mut egui::Ui) {
             app.close_project();
             ui.close();
         }
-        if ui.button("Quit").clicked() {
+        if item(ui, "Quit", None).clicked() {
             if app.project_path.is_some() {
                 app.persist();
             }
@@ -64,24 +75,39 @@ fn edit_menu(app: &mut DawApp, ui: &mut egui::Ui) {
             .editor
             .as_ref()
             .is_some_and(|editor| editor.selected.is_some());
-        if ui.add_enabled(can_undo, Button::new("Undo")).clicked() {
+        if ui
+            .add_enabled(can_undo, Button::new("Undo").shortcut_text("Ctrl+Z"))
+            .clicked()
+        {
             app.undo();
             ui.close();
         }
-        if ui.add_enabled(can_redo, Button::new("Redo")).clicked() {
+        if ui
+            .add_enabled(
+                can_redo,
+                Button::new("Redo").shortcut_text("Ctrl+Y / Ctrl+Shift+Z"),
+            )
+            .clicked()
+        {
             app.redo();
             ui.close();
         }
         ui.separator();
         if ui
-            .add_enabled(has_editor, Button::new("Select All"))
+            .add_enabled(
+                has_editor,
+                Button::new("Select All").shortcut_text("Ctrl+A"),
+            )
             .clicked()
         {
             app.menu_select_all();
             ui.close();
         }
         if ui
-            .add_enabled(has_editor && has_selection, Button::new("Delete"))
+            .add_enabled(
+                has_editor && has_selection,
+                Button::new("Delete").shortcut_text("Delete"),
+            )
             .clicked()
         {
             app.menu_delete();
@@ -107,15 +133,15 @@ fn view_menu(app: &mut DawApp, ui: &mut egui::Ui) {
             ui.close();
         }
         ui.separator();
-        if ui.button("Zoom In").clicked() {
+        if item(ui, "Zoom In", None).clicked() {
             app.playlist.zoom_by(1.25);
             ui.close();
         }
-        if ui.button("Zoom Out").clicked() {
+        if item(ui, "Zoom Out", None).clicked() {
             app.playlist.zoom_by(0.8);
             ui.close();
         }
-        if ui.button("Fit").clicked() {
+        if item(ui, "Fit", None).clicked() {
             app.fit_playlist();
             ui.close();
         }

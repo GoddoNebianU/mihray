@@ -22,7 +22,7 @@ $X move 1200 600
 $SHOT "$OUTDIR/00-empty-clip.png" "$OUTDIR/state.env"
 
 # Drag the clip's right edge +64 px (2 beats at 32 ppb) from 6 to 8 beats.
-$X drag 1022 255 1086 255
+$X drag 1022 280 1086 280
 $X move 1200 600
 sleep 0.8
 $SHOT "$OUTDIR/01-resized-clip.png" "$OUTDIR/state.env"

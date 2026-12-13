@@ -13,7 +13,8 @@ mihray is a Rust/egui DAW with an FL Studio style arrangement model. A project h
 | `.mihray.lock` | Zero-byte advisory lock file next to `project.json` (same directory). Created by the CLI/GUI and kept; do not treat it as project data. |
 | `src/arrangement.rs` | Pure arrangement logic: clip windows, per-channel articulation gates, channel/lane audibility, the flattened playback schedule, and timeline end in beats. |
 | `src/main.rs` | GUI shell, 100 ms watcher, project/pattern reload, transport, tabs, status bar, preview forwarding, app-wide undo/redo dispatch state. |
-| `src/ui/` | The GUI: `menubar.rs` (File/Edit/View/Channel/Pattern/Track), `shell.rs` (transport, tabs, welcome), `browser.rs` (Channel Rack + Pattern Picker), `playlist*.rs` (beat-based lanes, clips, zoom/pan, scrollbars), `mixer.rs`, `editor_host.rs`, `dialogs.rs` and `props*.rs` (in-app path and properties dialogs), `lifecycle.rs` (New/Open/Save As/Close), `watch.rs`, `app_actions.rs`, `project_io.rs`, `undo.rs`, `history.rs`. |
+| `src/ui/` | The GUI: `theme.rs` (color/spacing/type tokens + `apply_theme`), `widgets/` (shared channel strip, panel headers, faders, chips, dialog footer, feedback), `menubar.rs` (File/Edit/View/Channel/Pattern/Track), `shell.rs` (transport, tabs, welcome), `browser.rs` (Channel Rack + Pattern Picker), `playlist*.rs` (beat-based lanes, clips, zoom/pan, scrollbars), `mixer.rs`, `editor_host.rs`, `dialogs.rs` and `props*.rs` (in-app path and properties dialogs), `lifecycle.rs` (New/Open/Save As/Close), `watch.rs`, `app_actions.rs`, `project_io.rs`, `undo.rs`, `history.rs`. |
+| `docs/ui-redesign.md` | Design audit, token table, shared-widget inventory, per-screen changes, phases, and non-goals for the themed UI. |
 | `src/editor.rs` | Piano-roll editor for a **pattern**: multi-channel notes colored per channel, active-channel selector, articulation combo, in-memory note undo/redo history ordered by the shared history clock, ruler seek, horizontal scrollbar, note previews, and the held right-click paint eraser. |
 | `src/history.rs` | Shared monotonic `HistoryClock` (`u64` sequence + editor-write flag) that orders piano-roll note steps and project snapshot steps. |
 | `src/ui/history.rs` | `ProjectHistory` stack of whole-`Project` snapshots (100 steps) used by app-wide undo. |
@@ -441,6 +442,7 @@ These are binding rules for every GUI change. When the user reports a defect cla
 The GUI QA harness runs in a private nested KWin Wayland/XWayland session and never touches the real desktop session. Scenarios live in `scripts/qa/scenarios/`; the current UI coverage is:
 
 - `redesign.sh` - playlist shell, File menu, New/Settings/Export dialogs, Mixer tab, opening a pattern in the piano roll, and dragging a clip (asserts the persisted v2 `start`).
+- `redesign-v2.sh` - full themed sweep: project/browser, File menu, New/Save As/Project Settings/Export, program picker, Mixer, selected+dragged clip, piano roll, cancel-safe delete modal, long channel name, in-dialog error banner, 900x640 reflow, welcome, and the empty-project state.
 - `eraser.sh` - held right-click paint eraser over stacked notes, verified through `notes get`, then one `Ctrl+Z` restoring the whole hold.
 - `smoke.sh` - idle UI, Play via XTEST, playing UI.
 - `lifecycle.sh` - File -> Close (welcome state), File -> Open Project through the XDG portal (a private-bus portal stub answers the real OpenFile request with the fixture, since the harness cannot drive a compositor-owned dialog), New (creates a fresh empty v2 project).
@@ -453,6 +455,7 @@ The GUI QA harness runs in a private nested KWin Wayland/XWayland session and ne
 
 ```bash
 bash scripts/qa/run.sh redesign
+bash scripts/qa/run.sh redesign-v2
 bash scripts/qa/run.sh eraser
 bash scripts/qa/run.sh smoke
 bash scripts/qa/run.sh lifecycle
@@ -468,6 +471,7 @@ On machines where PipeWire/Pulse stream creation hangs, force a silent ALSA null
 
 ```bash
 ALSA_CONFIG_PATH=$PWD/scripts/qa/alsa-null.conf bash scripts/qa/run.sh redesign
+ALSA_CONFIG_PATH=$PWD/scripts/qa/alsa-null.conf bash scripts/qa/run.sh redesign-v2
 ```
 
 The older `features`, `editor-smoke`, `editor-tools`, and `agent-*` scenarios target the previous layout and are legacy/stale, not current coverage. Do not use process-name pattern kills for cleanup; the harness is PID-scoped. Do not run the GUI in headless CI without the harness.

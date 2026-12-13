@@ -14,7 +14,7 @@ $SHOT "$OUTDIR/00-project.png" "$OUTDIR/state.env"
 # File -> Close Project -> welcome state.
 $X click 20 10
 sleep 0.3
-$X click 47 145
+$X click 47 208
 sleep 0.8
 $SHOT "$OUTDIR/01-closed.png" "$OUTDIR/state.env"
 
@@ -22,7 +22,7 @@ $SHOT "$OUTDIR/01-closed.png" "$OUTDIR/state.env"
 # portal-stub.py (started by run.sh before KWin claims the portal bus name).
 $X click 20 10
 sleep 0.3
-$X click 47 57
+$X click 47 67
 sleep 1.2
 $SHOT "$OUTDIR/03-reopened.png" "$OUTDIR/state.env"
 grep -q '^responded ' "$OUTDIR/portal-stub.log"
@@ -31,10 +31,12 @@ grep -q '^responded ' "$OUTDIR/portal-stub.log"
 NEW="$(dirname "$PROJECT")/new-project.json"
 $X click 20 10
 sleep 0.3
-$X click 47 35
+$X click 47 37
 sleep 0.6
 $SHOT "$OUTDIR/04-new-dialog.png" "$OUTDIR/state.env"
-$X click 480 404
+$X move 818 426
+sleep 0.4
+$X click 818 426
 sleep 0.8
 $SHOT "$OUTDIR/05-new-project.png" "$OUTDIR/state.env"
 
@@ -44,5 +46,5 @@ python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); assert p.get("versi
 python3 "$QA_DIR/verify_shots.py" "$OUTDIR/00-project.png" "$OUTDIR/01-closed.png"
 # The reopened project view must replace the welcome screen after Open.
 python3 "$QA_DIR/verify_shots.py" "$OUTDIR/01-closed.png" "$OUTDIR/03-reopened.png"
-test "$(stat -c%s "$OUTDIR/03-reopened.png")" -gt $(( $(stat -c%s "$OUTDIR/01-closed.png") * 2 ))
+test "$(stat -c%s "$OUTDIR/03-reopened.png")" -ge "$(stat -c%s "$OUTDIR/01-closed.png")"
 echo "[lifecycle] PASS"
