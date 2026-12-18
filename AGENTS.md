@@ -15,14 +15,15 @@ mihray is a Rust/egui DAW with an FL Studio style arrangement model. A project h
 | `src/main.rs` | GUI shell, 100 ms watcher, project/pattern reload, transport, tabs, status bar, preview forwarding, app-wide undo/redo dispatch state. |
 | `src/ui/` | The GUI: `theme.rs` (color/spacing/type tokens + `apply_theme`), `widgets/` (shared channel strip, panel headers, faders, chips, dialog footer, feedback), `menubar.rs` (File/Edit/View/Channel/Pattern/Track), `shell.rs` (transport, tabs, welcome), `browser.rs` (Channel Rack + Pattern Picker), `playlist*.rs` (beat-based lanes, clips, zoom/pan, scrollbars), `mixer.rs`, `editor_host.rs`, `dialogs.rs` and `props*.rs` (in-app path and properties dialogs), `lifecycle.rs` (New/Open/Save As/Close), `watch.rs`, `app_actions.rs`, `project_io.rs`, `undo.rs`, `history.rs`. |
 | `docs/ui-redesign.md` | Design audit, token table, shared-widget inventory, per-screen changes, phases, and non-goals for the themed UI. |
-| `src/editor.rs` | Piano-roll editor for a **pattern**: multi-channel notes colored per channel, active-channel selector, articulation combo, in-memory note undo/redo history ordered by the shared history clock, ruler seek, horizontal scrollbar, note previews, and the held right-click paint eraser. |
+| `src/editor.rs`, `src/editor/` | Piano-roll editor for a **pattern**: multi-channel notes colored per channel, active-channel selector, articulation combo, in-memory note undo/redo history ordered by the shared history clock, ruler seek, horizontal scrollbar, note previews, and the held right-click paint eraser. |
 | `src/history.rs` | Shared monotonic `HistoryClock` (`u64` sequence + editor-write flag) that orders piano-roll note steps and project snapshot steps. |
 | `src/ui/history.rs` | `ProjectHistory` stack of whole-`Project` snapshots (100 steps) used by app-wide undo. |
 | `src/ui/undo.rs` | App-wide `undo`/`redo`/`can_undo`/`can_redo` dispatcher, TOCTOU fingerprint guard, transactional project restore. |
 | `src/project.rs` | `project.json` load/save, v2 model types, normalization, path resolution, `.mihray.lock` locking, BPM/key/channel validation. |
 | `src/midi.rs` | MIDI parse/write, beat conversion, per-channel note pairing, project-BPM event scheduling. |
-| `src/engine.rs` | FluidSynth engine, schedule building, per-channel program/volume/pan/mute/solo, preview dispatch through the audio callback. |
-| `src/render.rs` | Offline WAV/MP3 renderer (FluidSynth, no audio device). |
+| `src/synth.rs` | Shared FluidSynth bindings, resource lifetime, MIDI dispatch and stereo rendering for playback and export. |
+| `src/engine.rs`, `src/engine/control.rs` | The CPAL callback owns the synth and playback state. The UI queues transport, schedule, channel and preview commands, then reclaims retired resources. Playback and WAV export share `Synth::render_scheduled`. |
+| `src/render.rs`, `src/render/` | Offline WAV/MP3 renderer (FluidSynth, no audio device). |
 | `src/timeline.rs` | Legacy pure geometry helpers (rows, clip/thumbnail rectangles). The playlist now uses `src/ui/playlist_geometry.rs`; the old helpers are kept with tests for reference. |
 | `src/score/` | Rust ScoreScript v2 port: `fraction.rs`, `model.rs`, `pitch.rs`, `instruments.rs`, `parser/`, `compiler.rs`, `apply.rs`. |
 | `src/bin/mihray-cli/` | CLI implementation (`args.rs`, `selectors.rs`, `notes_io.rs`, `project_io.rs`, `cmd_channel.rs`, `cmd_pattern.rs`, `cmd_track.rs`, `cmd_clip.rs`, `cmd_notes.rs`, `cmd_info.rs`, `cmd_export.rs`, `cmd_score.rs`, `cmd_project.rs`, `cmd_schema.rs`, `help.rs`, `error.rs`). |

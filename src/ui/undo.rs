@@ -1,7 +1,16 @@
 use crate::DawApp;
 use mihray::project::{self, fingerprint, Project};
 
-use super::history::ProjectStep;
+use super::history::Direction;
+
+impl Direction {
+    fn apply(self, editor: &mut crate::EditorState) -> bool {
+        match self {
+            Self::Undo => editor.menu_undo(),
+            Self::Redo => editor.menu_redo(),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UndoChoice {
@@ -67,109 +76,60 @@ impl DawApp {
     }
 
     pub(crate) fn undo(&mut self) -> bool {
-        if self.undo_blocked() {
-            return false;
-        }
-        if self.project_path.is_none() {
-            return false;
-        }
-        // TOCTOU 守卫：磁盘工程被外部改动过时，旧快照不可信，直接丢弃历史。
-        let current = fingerprint(&self.project_file());
-        if current != self.project_fingerprint {
-            self.project_history.clear();
-            if let Some(editor) = self.editor.as_mut() {
-                editor.clear_redo();
-            }
-            return false;
-        }
-        let editor_seq = self.editor.as_ref().and_then(|e| e.top_undo_seq());
-        let project_seq = self.project_history.top_undo_seq();
-        match pick_undo(editor_seq, project_seq) {
-            UndoChoice::Editor => self.undo_notes_step(),
-            UndoChoice::Project => self.undo_project_step(),
-            UndoChoice::None => false,
-        }
+        self.apply_history(Direction::Undo)
     }
 
     pub(crate) fn redo(&mut self) -> bool {
-        if self.undo_blocked() {
+        self.apply_history(Direction::Redo)
+    }
+
+    fn apply_history(&mut self, direction: Direction) -> bool {
+        if self.undo_blocked() || self.project_path.is_none() {
             return false;
         }
-        if self.project_path.is_none() {
+        if fingerprint(&self.project_file()) != self.project_fingerprint {
+            self.error = Some("工程已被外部修改，请等待重新加载".into());
             return false;
         }
-        // 与撤销一致的 TOCTOU 守卫：外部改动后旧快照不可回放。
-        let current = fingerprint(&self.project_file());
-        if current != self.project_fingerprint {
-            self.project_history.clear();
-            if let Some(editor) = self.editor.as_mut() {
-                editor.clear_redo();
-            }
-            return false;
-        }
-        let editor_seq = self.editor.as_ref().and_then(|e| e.top_redo_seq());
-        let project_seq = self.project_history.top_redo_seq();
-        match pick_redo(editor_seq, project_seq) {
-            UndoChoice::Editor => self.redo_notes_step(),
-            UndoChoice::Project => self.redo_project_step(),
+        let choice = match direction {
+            Direction::Undo => pick_undo(
+                self.editor.as_ref().and_then(|e| e.top_undo_seq()),
+                self.project_history.top_undo_seq(),
+            ),
+            Direction::Redo => pick_redo(
+                self.editor.as_ref().and_then(|e| e.top_redo_seq()),
+                self.project_history.top_redo_seq(),
+            ),
+        };
+        match choice {
             UndoChoice::None => false,
+            UndoChoice::Editor => {
+                let Some(editor) = self.editor.as_mut() else {
+                    return false;
+                };
+                if !direction.apply(editor) {
+                    return false;
+                }
+                if self.save_editor() {
+                    return true;
+                }
+                if let Some(editor) = self.editor.as_mut() {
+                    direction.reverse().apply(editor);
+                }
+                false
+            }
+            UndoChoice::Project => {
+                let Some(step) = self.project_history.peek(direction).cloned() else {
+                    return false;
+                };
+                let current = self.project.clone();
+                if !self.restore_project(step.before) {
+                    return false;
+                }
+                self.project_history.commit(direction, current);
+                true
+            }
         }
-    }
-
-    fn undo_notes_step(&mut self) -> bool {
-        let changed = self
-            .editor
-            .as_mut()
-            .map(|e| e.menu_undo())
-            .unwrap_or(false);
-        if changed {
-            self.save_editor();
-        }
-        changed
-    }
-
-    fn redo_notes_step(&mut self) -> bool {
-        let changed = self
-            .editor
-            .as_mut()
-            .map(|e| e.menu_redo())
-            .unwrap_or(false);
-        if changed {
-            self.save_editor();
-        }
-        changed
-    }
-
-    fn undo_project_step(&mut self) -> bool {
-        let Some(step) = self.project_history.undo.last() else {
-            return false;
-        };
-        let (seq, target) = (step.seq, step.before.clone());
-        let current = self.project.clone();
-        if !self.restore_project(target) {
-            return false;
-        }
-        self.project_history.undo.pop();
-        self.project_history.push_redo(ProjectStep { seq, before: current });
-        true
-    }
-
-    fn redo_project_step(&mut self) -> bool {
-        let Some(step) = self.project_history.redo.pop() else {
-            return false;
-        };
-        let (seq, target) = (step.seq, step.before);
-        let current = self.project.clone();
-        // 保留快照副本，失败时原样放回重做栈，两栈保持不动。
-        if !self.restore_project(target.clone()) {
-            self.project_history.push_redo(ProjectStep {
-                seq,
-                before: target,
-            });
-            return false;
-        }
-        self.project_history.push_undo(ProjectStep { seq, before: current });
-        true
     }
 
     fn restore_project(&mut self, target: Project) -> bool {
@@ -182,26 +142,13 @@ impl DawApp {
             }
         };
         let previous = std::mem::replace(&mut self.project, target);
-        self.rebuild_after_project_change();
         if self.persist_quiet() {
+            self.rebuild_after_project_change();
             true
         } else {
             self.project = previous;
-            self.rebuild_after_project_change();
             false
         }
-    }
-
-    /// 工程快照替换后的重建顺序有依赖：先校正选择、再加载模式、
-    /// 重定向编辑器，最后同步音源/循环/调度/通道，避免读到旧状态。
-    fn rebuild_after_project_change(&mut self) {
-        self.clamp_selection();
-        self.load_patterns();
-        self.retarget_editor();
-        self.apply_soundfont();
-        self.engine.set_loop(self.project.loop_playback);
-        self.apply_schedule();
-        self.sync_editor_channels();
     }
 }
 

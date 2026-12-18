@@ -270,6 +270,7 @@ impl DawApp {
             project_path.unwrap_or_else(|| PathBuf::from("project.json")),
         );
         project::ensure_parent_dir(&project_path)?;
+        let lock = project::ProjectLock::acquire_timeout(&project_path, Duration::from_millis(500))?;
         let project = if project_path.exists() {
             project::load(&project_path)?
         } else {
@@ -277,6 +278,8 @@ impl DawApp {
             project::save(&project_path, &project)?;
             project
         };
+        let project_fingerprint = fingerprint(&project_path);
+        drop(lock);
         let soundfont_path = resolve(&project_path, &project.soundfont);
         let engine = Engine::new(&soundfont_path, None)?;
         let selected_channel = (!project.channels.is_empty()).then_some(0);
@@ -291,7 +294,7 @@ impl DawApp {
             engine,
             patterns: HashMap::new(),
             fingerprints: HashMap::new(),
-            project_fingerprint: None,
+            project_fingerprint,
             soundfont_path,
             selected_channel,
             selected_pattern,
@@ -314,7 +317,7 @@ impl DawApp {
             last_watch: Instant::now(),
             fonts_installed: false,
         };
-        app.project_fingerprint = fingerprint(&app.project_file());
+        app.engine.set_loop(app.project.loop_playback);
         app.load_patterns();
         app.apply_schedule();
         Ok(app)
@@ -374,6 +377,12 @@ impl eframe::App for DawApp {
             install_cjk_font(&ctx);
             ui::theme::apply(&ctx);
         }
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.project != self.base_project
+            && !self.persist()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         self.poll_export();
         self.poll_open_picker(&ctx);
         self.watch();
@@ -386,21 +395,8 @@ impl eframe::App for DawApp {
         } else {
             ctx.request_repaint_after(WATCH_INTERVAL);
         }
-        if self.project_path.is_some()
-            && !ctx.text_edit_focused()
-            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space))
-        {
-            self.engine.toggle();
-        }
-        if self.project_path.is_some() && !ctx.text_edit_focused() && !self.undo_blocked() {
-            let redo = ctx.input_mut(|input| {
-                input.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::Z)
-            }) || ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Y));
-            if redo {
-                self.redo();
-            } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Z)) {
-                self.undo();
-            }
+        if !ctx.text_edit_focused() && !self.undo_blocked() && self.open_picker.is_none() {
+            ui::menubar::handle_shortcuts(self, &ctx);
         }
 
         egui::Panel::top("menubar")
@@ -439,17 +435,9 @@ impl eframe::App for DawApp {
             .and_then(|editor| self.editor_clip_start_beats(editor.pattern_id))
             .map(|beats| beats * 60.0 / transport_bpm(self.project.bpm))
             .unwrap_or(0.0);
+        let undo_available = self.can_undo();
+        let redo_available = self.can_redo();
         let mut editor_taken = self.editor.take();
-        let undo_available = editor_taken
-            .as_ref()
-            .and_then(|editor| editor.top_undo_seq())
-            .is_some()
-            || self.project_history.top_undo_seq().is_some();
-        let redo_available = editor_taken
-            .as_ref()
-            .and_then(|editor| editor.top_redo_seq())
-            .is_some()
-            || self.project_history.top_redo_seq().is_some();
         if let Some(editor) = editor_taken.as_mut() {
             editor.set_undo_availability(undo_available, redo_available);
         }

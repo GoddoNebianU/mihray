@@ -16,7 +16,7 @@ SHOT="bash $QA_DIR/shot.sh"
 sleep 0.5
 
 # Open the "verse" pattern in the piano roll by double-clicking its row in the Picker.
-python3 "$QA_DIR/xin.py" dclick 28 396
+python3 "$QA_DIR/xin.py" dclick 28 592
 sleep 0.8
 $SHOT "$OUTDIR/00-piano-roll.png" "$OUTDIR/state.env"
 "$CLI" -p "$PROJECT" notes get --pattern verse > "$OUTDIR/before.json"
@@ -27,7 +27,7 @@ assert len(notes) == 3, notes
 PY
 
 # Hold right mouse and sweep vertically across all three stacked notes.
-python3 "$QA_DIR/xin.py" drag 425 375 425 260 --button 3 --steps 30
+python3 "$QA_DIR/xin.py" drag 425 390 425 288 --button 3 --steps 30
 python3 "$QA_DIR/xin.py" move 900 600
 sleep 0.5
 $SHOT "$OUTDIR/01-erased.png" "$OUTDIR/state.env"

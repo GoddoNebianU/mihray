@@ -1,4 +1,4 @@
-use super::synth::render_to_wav;
+use super::wav::render_to_wav;
 use super::{file_len, ExportOptions, Plan};
 use std::path::Path;
 use std::process::Command;

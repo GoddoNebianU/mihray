@@ -149,7 +149,7 @@ pub fn build_schedule(
                     continue;
                 }
                 let audible_len = note_end.min(end) - note.start;
-                if !(audible_len > 0.0) {
+                if audible_len <= 0.0 || !audible_len.is_finite() {
                     continue;
                 }
                 let gate = channel_index[slot]
@@ -157,7 +157,7 @@ pub fn build_schedule(
                     .map(|channel| channel.articulation.gate())
                     .unwrap_or(1.0);
                 let gated = audible_len * gate;
-                if !(gated > 0.0) {
+                if gated <= 0.0 || !gated.is_finite() {
                     continue;
                 }
                 let on_beat = clip_start + note.start - offset;

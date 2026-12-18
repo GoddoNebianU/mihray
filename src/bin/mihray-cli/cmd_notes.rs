@@ -166,7 +166,7 @@ fn compute(
             let mut notes = previous.to_vec();
             let mut clamped = 0usize;
             for note in &mut notes {
-                if scope.map_or(true, |(_, midi_channel)| note.channel == midi_channel) {
+                if scope.is_none_or(|(_, midi_channel)| note.channel == midi_channel) {
                     let shifted = i64::from(note.key) + i64::from(semitones);
                     if !(0..=127).contains(&shifted) {
                         clamped += 1;

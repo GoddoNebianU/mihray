@@ -3,6 +3,8 @@
 use super::super::model::{Pos, ScoreError};
 use super::{fatal, quote, Collector};
 
+type SourceLines = Vec<(usize, String)>;
+
 /// One whitespace/quote-delimited token with its 1-based column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Token {
@@ -32,7 +34,7 @@ pub(crate) struct Unit {
     pub line: usize,
     pub col: usize,
     pub tokens: Vec<Token>,
-    pub body: Vec<(usize, String)>,
+    pub body: SourceLines,
 }
 
 /// Strip a trailing `#` comment, honouring double-quoted spans.
@@ -51,10 +53,8 @@ pub(crate) fn strip_comment(line: &str, line_no: usize) -> Result<String, ScoreE
                 in_quote = true;
                 quote_col = index + 1;
             }
-        } else if *ch == '#' && !in_quote {
-            if index == 0 || chars[index - 1].is_whitespace() {
-                return Ok(chars[..index].iter().collect());
-            }
+        } else if *ch == '#' && !in_quote && (index == 0 || chars[index - 1].is_whitespace()) {
+            return Ok(chars[..index].iter().collect());
         }
     }
     if in_quote {
@@ -114,7 +114,7 @@ pub(crate) fn tokenize(
 }
 
 /// Collect raw lines until the next `%` line (or EOF).
-fn consume_body(lines: &[String], start: usize) -> (Vec<(usize, String)>, usize) {
+fn consume_body(lines: &[String], start: usize) -> (SourceLines, usize) {
     let mut index = start;
     let mut body = Vec::new();
     while index < lines.len() && !lines[index].trim_start().starts_with('%') {
@@ -129,7 +129,7 @@ fn consume_def(
     lines: &[String],
     start: usize,
     collector: &mut Collector,
-) -> Result<(Vec<(usize, String)>, usize, bool), ScoreError> {
+) -> Result<(SourceLines, usize, bool), ScoreError> {
     let mut index = start;
     let mut body = Vec::new();
     while index < lines.len() {

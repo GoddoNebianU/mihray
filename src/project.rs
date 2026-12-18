@@ -1,7 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 pub const DEFAULT_SOUNDFONT: &str = "/usr/share/soundfonts/FluidR3_GM.sf2";
@@ -65,9 +65,10 @@ pub fn key_signature(name: &str) -> Option<(i8, bool)> {
 }
 
 /// 每个 MIDI 通道的发音法。gate 决定音符实际发声长度相对其记谱长度的比例。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Articulation {
+    #[default]
     Sustain,
     Staccato,
     Spiccato,
@@ -116,12 +117,6 @@ impl Articulation {
             "marcato" => Articulation::Marcato,
             _ => Articulation::Sustain,
         }
-    }
-}
-
-impl Default for Articulation {
-    fn default() -> Self {
-        Articulation::Sustain
     }
 }
 
@@ -356,6 +351,46 @@ pub fn save(path: &Path, project: &Project) -> Result<(), String> {
 
 pub fn project_dir(project_path: &Path) -> &Path {
     project_path.parent().unwrap_or_else(|| Path::new("."))
+}
+
+/// Whether a resolved pattern file is already referenced by another pattern.
+pub fn pattern_referenced(
+    project: &Project,
+    project_path: &Path,
+    target: &Path,
+    skip: Option<usize>,
+) -> bool {
+    for (index, pattern) in project.patterns.iter().enumerate() {
+        if skip == Some(index) {
+            continue;
+        }
+        let existing = resolve(project_path, &pattern.file);
+        if same_path(&existing, target) {
+            return true;
+        }
+    }
+    false
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => normalize_path(left) == normalize_path(right),
+    }
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                result.pop();
+            }
+            other => result.push(other.as_os_str()),
+        }
+    }
+    result
 }
 
 pub fn resolve(project_path: &Path, file: &str) -> PathBuf {
@@ -940,6 +975,20 @@ mod tests {
             lock_path(path),
             PathBuf::from("/tmp/some-project/.mihray.lock")
         );
+    }
+
+    #[test]
+    fn pattern_path_conflicts_ignore_the_pattern_being_edited() {
+        let mut project = Project::default();
+        project.patterns.push(Pattern {
+            id: 7,
+            name: "Verse".into(),
+            file: "midi/verse.mid".into(),
+        });
+        let path = Path::new("song/project.json");
+        let target = Path::new("song/midi/../midi/verse.mid");
+        assert!(pattern_referenced(&project, path, target, None));
+        assert!(!pattern_referenced(&project, path, target, Some(0)));
     }
 
     #[test]

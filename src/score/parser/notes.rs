@@ -846,7 +846,7 @@ fn build_timeline(
         seen.insert(change.at, unique.len());
         unique.push(change);
     }
-    unique.sort_by(|left, right| left.at.cmp(&right.at));
+    unique.sort_by_key(|left| left.at);
 
     let zero = seen.get(&Fraction::ZERO).copied();
     let initial = match zero {

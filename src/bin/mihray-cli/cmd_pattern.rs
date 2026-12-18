@@ -61,7 +61,7 @@ pub fn set(invocation: &Invocation) -> Result<Value, CliError> {
             return Err(CliError::validation("--file must not be empty").with_field("file"));
         }
         let resolved = project_io::pattern_path(&project_path, file);
-        if project_io::pattern_referenced(&project, &project_path, &resolved, Some(index)) {
+        if mihray::project::pattern_referenced(&project, &project_path, &resolved, Some(index)) {
             return Err(CliError::conflict(format!(
                 "file {file:?} is already referenced by another pattern"
             ))
@@ -162,7 +162,7 @@ fn resolve_file(
             return Err(CliError::validation("--file must not be empty").with_field("file"));
         }
         let resolved = project_io::pattern_path(project_path, file);
-        if project_io::pattern_referenced(project, project_path, &resolved, None) {
+        if mihray::project::pattern_referenced(project, project_path, &resolved, None) {
             return Err(CliError::conflict(format!(
                 "file {file:?} is already referenced by another pattern"
             ))
@@ -182,7 +182,7 @@ fn resolve_file(
         let candidate = project::pattern_file_name(pattern_id as usize, attempt);
         let resolved = project_io::pattern_path(project_path, &candidate);
         if !resolved.exists()
-            && !project_io::pattern_referenced(project, project_path, &resolved, None)
+            && !mihray::project::pattern_referenced(project, project_path, &resolved, None)
         {
             create_empty_midi(&resolved, bpm)?;
             return Ok((candidate, resolved, true));

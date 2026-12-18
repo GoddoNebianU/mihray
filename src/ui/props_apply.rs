@@ -72,34 +72,31 @@ impl DawApp {
         {
             return Err("Pattern 名称已存在".to_owned());
         }
+        let path = self.project_file();
+        let target = project::resolve(&path, file);
+        if project::pattern_referenced(&self.project, &path, &target, Some(dialog.index)) {
+            return Err(format!(
+                "MIDI 文件已被其他 Pattern 使用: {}",
+                target.display()
+            ));
+        }
         let Some(pattern) = self.project.patterns.get_mut(dialog.index) else {
             return Err("Pattern 不存在".to_owned());
         };
-        let id = pattern.id;
-        let file_changed = pattern.file != file;
+        let previous = pattern.clone();
         pattern.name = name.to_owned();
         pattern.file = file.to_owned();
-        if file_changed {
-            self.patterns.remove(&id);
-            self.fingerprints.clear();
-            if self
-                .editor
-                .as_ref()
-                .is_some_and(|editor| editor.pattern_id == id)
-            {
-                self.engine.preview_cancel_all();
-                self.editor = None;
-            }
-        }
-        self.load_patterns();
-        self.retarget_editor();
-        self.apply_schedule();
         if !self.persist() {
+            self.project.patterns[dialog.index] = previous;
             return Err(self
                 .error
                 .clone()
                 .unwrap_or_else(|| "保存工程失败".to_owned()));
         }
+        if previous.file != file {
+            self.fingerprints.clear();
+        }
+        self.rebuild_after_project_change();
         Ok(())
     }
 

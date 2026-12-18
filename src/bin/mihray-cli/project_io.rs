@@ -1,4 +1,4 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use mihray::project::{self, Project, ProjectLock};
@@ -81,46 +81,6 @@ fn lock_timeout_millis() -> u64 {
 
 pub fn pattern_path(project_path: &Path, file: &str) -> PathBuf {
     project::resolve(project_path, file)
-}
-
-/// Whether a resolved pattern file is already referenced by another pattern.
-pub fn pattern_referenced(
-    project: &Project,
-    project_path: &Path,
-    target: &Path,
-    skip: Option<usize>,
-) -> bool {
-    for (index, pattern) in project.patterns.iter().enumerate() {
-        if skip == Some(index) {
-            continue;
-        }
-        let existing = project::resolve(project_path, &pattern.file);
-        if same_path(&existing, target) {
-            return true;
-        }
-    }
-    false
-}
-
-pub fn same_path(left: &Path, right: &Path) -> bool {
-    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => normalize(left) == normalize(right),
-    }
-}
-
-fn normalize(path: &Path) -> PathBuf {
-    let mut result = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                result.pop();
-            }
-            other => result.push(other.as_os_str()),
-        }
-    }
-    result
 }
 
 pub fn f32_json(value: f32) -> Value {

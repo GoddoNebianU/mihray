@@ -3,6 +3,32 @@ use super::MainView;
 use crate::DawApp;
 use eframe::egui::{self, Button};
 
+pub(crate) fn handle_shortcuts(app: &mut DawApp, ctx: &egui::Context) {
+    use egui::{Key, Modifiers};
+    let pressed = |mods, key| ctx.input_mut(|input| input.consume_key(mods, key));
+    let ctrl = Modifiers::CTRL;
+    let shift = ctrl | Modifiers::SHIFT;
+    if pressed(ctrl, Key::N) {
+        app.open_new_dialog();
+    } else if pressed(ctrl, Key::O) {
+        app.open_open_dialog();
+    } else if app.project_path.is_some() {
+        if pressed(shift, Key::S) {
+            app.open_save_as_dialog();
+        } else if pressed(ctrl, Key::S) {
+            app.persist();
+        } else if pressed(ctrl, Key::E) {
+            app.open_export_dialog();
+        } else if pressed(shift, Key::Z) || pressed(ctrl, Key::Y) {
+            app.redo();
+        } else if pressed(ctrl, Key::Z) {
+            app.undo();
+        } else if pressed(Modifiers::NONE, Key::Space) {
+            app.engine.toggle();
+        }
+    }
+}
+
 pub fn show(app: &mut DawApp, ui: &mut egui::Ui) {
     // 菜单是 chrome，不是内容控件：用 20px 行高保持顶部紧凑。
     ui.spacing_mut().interact_size.y = 20.0;
@@ -28,15 +54,25 @@ fn item(ui: &mut egui::Ui, text: &str, shortcut: Option<&str>) -> egui::Response
 fn file_menu(app: &mut DawApp, ui: &mut egui::Ui) {
     ui.menu_button("File", |ui| {
         let open = app.project_path.is_some();
-        if item(ui, "New Project…", None).clicked() {
+        if item(ui, "New Project…", Some("Ctrl+N")).clicked() {
             app.open_new_dialog();
             ui.close();
         }
-        if item(ui, "Open Project…", None).clicked() {
+        if item(ui, "Open Project…", Some("Ctrl+O")).clicked() {
             app.open_open_dialog();
             ui.close();
         }
-        if ui.add_enabled(open, Button::new("Save As…")).clicked() {
+        if ui
+            .add_enabled(open, Button::new("Save").shortcut_text("Ctrl+S"))
+            .clicked()
+        {
+            app.persist();
+            ui.close();
+        }
+        if ui
+            .add_enabled(open, Button::new("Save As…").shortcut_text("Ctrl+Shift+S"))
+            .clicked()
+        {
             app.open_save_as_dialog();
             ui.close();
         }
@@ -47,7 +83,10 @@ fn file_menu(app: &mut DawApp, ui: &mut egui::Ui) {
             app.open_settings_dialog();
             ui.close();
         }
-        if ui.add_enabled(open, Button::new("Export Audio…")).clicked() {
+        if ui
+            .add_enabled(open, Button::new("Export Audio…").shortcut_text("Ctrl+E"))
+            .clicked()
+        {
             app.open_export_dialog();
             ui.close();
         }
@@ -57,10 +96,9 @@ fn file_menu(app: &mut DawApp, ui: &mut egui::Ui) {
             ui.close();
         }
         if item(ui, "Quit", None).clicked() {
-            if app.project_path.is_some() {
-                app.persist();
+            if !open || app.persist() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             ui.close();
         }
     });
@@ -69,8 +107,8 @@ fn file_menu(app: &mut DawApp, ui: &mut egui::Ui) {
 fn edit_menu(app: &mut DawApp, ui: &mut egui::Ui) {
     ui.menu_button("Edit", |ui| {
         let has_editor = app.editor.is_some();
-        let can_undo = app.can_undo();
-        let can_redo = app.can_redo();
+        let can_undo = !app.undo_blocked() && app.can_undo();
+        let can_redo = !app.undo_blocked() && app.can_redo();
         let has_selection = app
             .editor
             .as_ref()

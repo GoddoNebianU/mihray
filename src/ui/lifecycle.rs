@@ -28,16 +28,16 @@ impl DawApp {
         if path.as_os_str().is_empty() {
             return Err("工程路径不能为空".to_owned());
         }
-        if path.exists() && !overwrite {
-            return Err(format!("{} 已存在；勾选覆盖后才能写入", path.display()));
-        }
         project::ensure_parent_dir(&path)?;
         let project = Project::default();
         let lock = ProjectLock::acquire_timeout(&path, Duration::from_millis(500))?;
-        let result = project::save(&path, &project);
+        if path.exists() && !overwrite {
+            return Err(format!("{} 已存在；勾选覆盖后才能写入", path.display()));
+        }
+        project::save(&path, &project)?;
+        let saved = project::fingerprint(&path);
         drop(lock);
-        result?;
-        self.switch_project(path, project);
+        self.switch_project(path, project, saved);
         Ok(())
     }
 
@@ -46,8 +46,11 @@ impl DawApp {
         if !path.exists() {
             return Err(format!("工程不存在: {}", path.display()));
         }
+        let lock = ProjectLock::acquire_timeout(&path, Duration::from_millis(500))?;
         let project = project::load(&path)?;
-        self.switch_project(path, project);
+        let saved = project::fingerprint(&path);
+        drop(lock);
+        self.switch_project(path, project, saved);
         Ok(())
     }
 
@@ -69,40 +72,40 @@ impl DawApp {
                 .unwrap_or_else(|| "保存工程失败".to_owned()));
         }
 
-        // 目标路径改变：旧的相对路径快照失效，清空工程与钢琴卷帘的历史
-        self.project_history.clear();
-        if let Some(editor) = self.editor.as_mut() {
-            editor.clear_history();
-        }
-
+        let mut target = self.project.clone();
         let old_dir = project::project_dir(&old_path).to_path_buf();
         let new_dir = project::project_dir(&path).to_path_buf();
         if old_dir != new_dir {
-            for pattern in &mut self.project.patterns {
+            for pattern in &mut target.patterns {
                 if !pattern.file.is_empty() && !Path::new(&pattern.file).is_absolute() {
                     pattern.file = absolute_path(project::resolve(&old_path, &pattern.file))
                         .to_string_lossy()
                         .into_owned();
                 }
             }
-            if !self.project.soundfont.is_empty()
-                && !Path::new(&self.project.soundfont).is_absolute()
-            {
-                self.project.soundfont =
-                    absolute_path(project::resolve(&old_path, &self.project.soundfont))
-                        .to_string_lossy()
-                        .into_owned();
+            if !target.soundfont.is_empty() && !Path::new(&target.soundfont).is_absolute() {
+                target.soundfont = absolute_path(project::resolve(&old_path, &target.soundfont))
+                    .to_string_lossy()
+                    .into_owned();
             }
         }
 
         project::ensure_parent_dir(&path)?;
         let lock = ProjectLock::acquire_timeout(&path, Duration::from_millis(500))?;
-        let result = project::save(&path, &self.project);
-        drop(lock);
+        let result = project::save(&path, &target);
         result?;
+        let saved = project::fingerprint(&path);
+        drop(lock);
 
+        // 目标路径改变：旧的相对路径快照失效，清空工程与钢琴卷帘的历史
+        self.project_history.clear();
+        if let Some(editor) = self.editor.as_mut() {
+            editor.clear_history();
+        }
+
+        self.project = target;
         self.project_path = Some(path.clone());
-        self.project_fingerprint = project::fingerprint(&path);
+        self.project_fingerprint = saved;
         self.base_project = self.project.clone();
         if let Some(editor) = self.editor.as_mut() {
             if let Some(pattern) = self
@@ -152,7 +155,12 @@ impl DawApp {
         true
     }
 
-    pub(crate) fn switch_project(&mut self, path: PathBuf, project: Project) {
+    fn switch_project(
+        &mut self,
+        path: PathBuf,
+        project: Project,
+        saved: Option<project::Fingerprint>,
+    ) {
         // 工程身份改变：清空工程级撤销历史
         self.project_history.clear();
         self.engine.stop();
@@ -164,7 +172,7 @@ impl DawApp {
         self.project = project;
         self.base_project = self.project.clone();
         self.project_path = Some(path.clone());
-        self.project_fingerprint = project::fingerprint(&path);
+        self.project_fingerprint = saved;
         self.selected_channel = (!self.project.channels.is_empty()).then_some(0);
         self.selected_pattern = self.project.patterns.first().map(|pattern| pattern.id);
         self.selected_track = (!self.project.tracks.is_empty()).then_some(0);
@@ -175,12 +183,7 @@ impl DawApp {
         self.playlist.reset_view();
         self.export_status = None;
         self.export_failed = false;
-        self.load_patterns();
-        self.retarget_editor();
-        self.apply_soundfont();
-        self.engine.set_loop(self.project.loop_playback);
-        self.apply_schedule();
-        self.sync_editor_channels();
+        self.rebuild_after_project_change();
     }
 
     pub(crate) fn apply_project_settings(

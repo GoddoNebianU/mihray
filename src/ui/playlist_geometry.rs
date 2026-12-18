@@ -191,7 +191,7 @@ pub fn clip_thumbnail_rects(
         }
         let index = seen;
         seen += 1;
-        if index % stride != 0 {
+        if !index.is_multiple_of(stride) {
             continue;
         }
         let x0 = strip.left() + ((start.max(0.0) / length) as f32) * strip.width();

@@ -68,6 +68,7 @@ impl DawApp {
         if self.project_path.is_none() {
             return Err("未打开工程".to_owned());
         }
+        let lock = self.lock_current_project()?;
         let id = self
             .project
             .patterns
@@ -103,9 +104,14 @@ impl DawApp {
                 .map(|pattern| pattern.name.as_str()),
         );
         self.project.patterns.push(Pattern { id, name, file });
+        if let Err(error) = self.persist_locked(lock, true) {
+            self.project.patterns.pop();
+            self.patterns.remove(&id);
+            self.fingerprints.remove(&path);
+            return Err(error);
+        }
         self.selected_pattern = Some(id);
         self.apply_schedule();
-        self.persist();
         Ok(())
     }
 
@@ -177,7 +183,12 @@ impl DawApp {
         });
         self.selected_clip = Some((track_index, track.clips.len() - 1));
         self.apply_schedule();
-        self.persist();
+        if !self.persist() {
+            self.project.tracks[track_index].clips.pop();
+            self.selected_clip = None;
+            self.apply_schedule();
+            return Err(self.error.clone().unwrap_or_else(|| "保存片段失败".into()));
+        }
         Ok(())
     }
 

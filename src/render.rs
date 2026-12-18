@@ -4,7 +4,7 @@
 //! 可听性都在那里决定。渲染不打开任何音频设备。
 
 mod mp3;
-mod synth;
+mod wav;
 #[cfg(test)]
 mod tests;
 
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use mp3::render_mp3;
-use synth::render_to_wav;
+use wav::render_to_wav;
 
 pub const DEFAULT_SAMPLE_RATE: u32 = 44_100;
 pub const DEFAULT_TAIL_SECONDS: f64 = 2.0;
@@ -24,7 +24,7 @@ pub const DEFAULT_TAIL_SECONDS: f64 = 2.0;
 const MAX_BLOCK: usize = 1024;
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// FluidSynth 的全局驱动注册不是线程安全的，串行化整个导出可避免并发初始化。
+/// 保持进程内导出串行，避免多个任务同时写入同一输出文件。
 static EXPORT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

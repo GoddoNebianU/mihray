@@ -129,7 +129,7 @@ pub fn channel_strip(
                 ui,
                 (prefix, "articulation", channel_id),
                 &mut channel.articulation,
-                MIXER_STRIP_W - theme::SPACE_SM as f32 * 2.0,
+                MIXER_STRIP_W - theme::SPACE_SM * 2.0,
             ) {
                 outcome.changed = true;
                 outcome.commit = true;

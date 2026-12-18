@@ -48,9 +48,20 @@ impl DawApp {
         self.sync_editor_channels();
     }
 
-    pub(crate) fn save_editor(&mut self) {
+    fn commit_note_edit(&mut self) -> bool {
+        if self.save_editor() {
+            return true;
+        }
+        // 写入失败时让编辑器回到已保存的版本，保留本次操作供重做。
+        if let Some(editor) = self.editor.as_mut() {
+            editor.menu_undo();
+        }
+        false
+    }
+
+    pub(crate) fn save_editor(&mut self) -> bool {
         let Some(editor) = self.editor.as_ref() else {
-            return;
+            return false;
         };
         let pattern_id = editor.pattern_id;
         let Some(pattern) = self
@@ -60,20 +71,29 @@ impl DawApp {
             .find(|pattern| pattern.id == pattern_id)
             .cloned()
         else {
-            return;
+            return false;
         };
         let path = resolve(&self.project_file(), &pattern.file);
+        let lock = match self.lock_pattern(&path) {
+            Ok(lock) => lock,
+            Err(error) => {
+                self.error = Some(error);
+                return false;
+            }
+        };
         let notes = editor.notes.clone();
         let bpm = transport_bpm(self.project.bpm);
         let ppq = editor.ppq;
         if let Err(err) = midi::write_notes(&path, &notes, bpm, ppq) {
             self.error = Some(err);
-            return;
+            return false;
         }
         self.patterns
             .insert(pattern_id, ParsedMidi::from_notes(notes, bpm, ppq));
         self.fingerprints.insert(path.clone(), fingerprint(&path));
+        drop(lock);
         self.apply_schedule();
+        true
     }
 
     pub(crate) fn sync_editor_channels(&mut self) {
@@ -208,7 +228,7 @@ impl DawApp {
             .map(|editor| editor.menu_delete())
             .unwrap_or(false);
         if changed {
-            self.save_editor();
+            self.commit_note_edit();
         }
     }
 
@@ -251,9 +271,7 @@ impl DawApp {
             let absolute = clip_start.unwrap_or(0.0) + beats;
             self.engine.seek((absolute * 60.0 / bpm).max(0.0));
         }
-        if action.changed {
-            self.save_editor();
-        }
+        let saved = !action.changed || self.commit_note_edit();
         if action.play || action.play_scene {
             self.engine.play();
         }
@@ -278,7 +296,7 @@ impl DawApp {
                 );
             }
         }
-        if action.close {
+        if action.close && saved {
             self.engine.preview_cancel_all();
             self.editor = None;
         }

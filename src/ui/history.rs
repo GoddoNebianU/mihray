@@ -11,11 +11,51 @@ pub(crate) struct ProjectStep {
 
 #[derive(Debug, Default)]
 pub(crate) struct ProjectHistory {
-    pub(crate) undo: Vec<ProjectStep>,
-    pub(crate) redo: Vec<ProjectStep>,
+    undo: Vec<ProjectStep>,
+    redo: Vec<ProjectStep>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Direction {
+    Undo,
+    Redo,
+}
+
+impl Direction {
+    pub(super) fn reverse(self) -> Self {
+        match self {
+            Self::Undo => Self::Redo,
+            Self::Redo => Self::Undo,
+        }
+    }
 }
 
 impl ProjectHistory {
+    pub(super) fn peek(&self, direction: Direction) -> Option<&ProjectStep> {
+        match direction {
+            Direction::Undo => self.undo.last(),
+            Direction::Redo => self.redo.last(),
+        }
+    }
+
+    // 只有工程落盘成功才移动步骤，保留原序号以便和音符历史排序。
+    pub(super) fn commit(&mut self, direction: Direction, before: Project) {
+        let source = match direction {
+            Direction::Undo => &mut self.undo,
+            Direction::Redo => &mut self.redo,
+        };
+        if let Some(step) = source.pop() {
+            let inverse = ProjectStep {
+                seq: step.seq,
+                before,
+            };
+            match direction {
+                Direction::Undo => self.push_redo(inverse),
+                Direction::Redo => self.push_undo(inverse),
+            }
+        }
+    }
+
     pub(crate) fn record(&mut self, seq: u64, before: Project) {
         self.undo.push(ProjectStep { seq, before });
         trim(&mut self.undo);
@@ -61,6 +101,24 @@ fn trim(steps: &mut Vec<ProjectStep>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_only_moves_on_commit_and_preserves_sequence() {
+        let mut history = ProjectHistory::default();
+        history.record(9, Project::default());
+        assert_eq!(history.peek(Direction::Undo).unwrap().seq, 9);
+        assert_eq!(history.top_redo_seq(), None);
+        let current = Project {
+            bpm: 170.0,
+            ..Project::default()
+        };
+        history.commit(Direction::Undo, current.clone());
+        assert_eq!(history.top_undo_seq(), None);
+        assert_eq!(history.peek(Direction::Redo).unwrap().before, current);
+        history.commit(Direction::Redo, Project::default());
+        assert_eq!(history.top_undo_seq(), Some(9));
+        assert_eq!(history.top_redo_seq(), None);
+    }
 
     #[test]
     fn project_history_record_caps_at_100() {

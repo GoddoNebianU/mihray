@@ -26,7 +26,7 @@ sleep 0.3
 # Project Settings dialog (Key + SoundFont).
 $X click 20 10
 sleep 0.3
-$X click 47 133
+$X click 47 164
 sleep 0.5
 $SHOT "$OUTDIR/03-settings.png" "$OUTDIR/state.env"
 $X click 1200 700
@@ -35,7 +35,7 @@ sleep 0.3
 # Export Audio dialog.
 $X click 20 10
 sleep 0.3
-$X click 47 164
+$X click 47 196
 sleep 0.5
 $SHOT "$OUTDIR/04-export.png" "$OUTDIR/state.env"
 $X click 1200 700

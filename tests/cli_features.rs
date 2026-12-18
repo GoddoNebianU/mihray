@@ -3,7 +3,7 @@ mod common;
 use std::path::Path;
 
 use common::*;
-use serde_json::{json, Value};
+use serde_json::json;
 
 fn midi_notes(dir: &Path, file: &str) -> Vec<mihray::midi::MidiNote> {
     mihray::midi::parse_file(&dir.join(file))

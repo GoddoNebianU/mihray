@@ -8,6 +8,7 @@ repository = "https://github.com/GoddoNebianU/mihray"
 
 [dependencies]
 cpal = "0.18"
+crossbeam-queue = "0.3"
 eframe = "0.35.0"
 midly = "0.5.3"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }

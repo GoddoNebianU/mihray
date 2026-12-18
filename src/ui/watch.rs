@@ -2,18 +2,20 @@ use crate::{DawApp, WATCH_INTERVAL};
 use mihray::project::{self, fingerprint, Project};
 use std::time::Instant;
 
+type SelectionIndices = (
+    Option<usize>,
+    Option<u32>,
+    Option<usize>,
+    Option<(usize, usize)>,
+);
+
 fn clamp_selection_indices(
     project: &Project,
     channel: Option<usize>,
     pattern: Option<u32>,
     track: Option<usize>,
     clip: Option<(usize, usize)>,
-) -> (
-    Option<usize>,
-    Option<u32>,
-    Option<usize>,
-    Option<(usize, usize)>,
-) {
+) -> SelectionIndices {
     let channel = channel.filter(|index| *index < project.channels.len());
     let pattern = pattern
         .filter(|id| project.patterns.iter().any(|p| p.id == *id))
@@ -44,7 +46,8 @@ impl DawApp {
     }
 
     pub(crate) fn watch(&mut self) {
-        if self.project_path.is_none() {
+        if self.project_path.is_none() || self.editor.as_ref().is_some_and(|e| e.blocks_shortcuts())
+        {
             return;
         }
         if self.last_watch.elapsed() < WATCH_INTERVAL {
@@ -52,18 +55,30 @@ impl DawApp {
         }
         self.last_watch = Instant::now();
         let path = self.project_file();
+        // CLI 可能正在同时写 project.json 和多个 MIDI，下一轮再读取完整状态。
+        let _lock = match project::ProjectLock::try_acquire(&path) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
         let current = fingerprint(&path);
         if current != self.project_fingerprint {
-            self.project_fingerprint = current;
             match project::load(&path) {
                 Ok(project) => {
+                    self.project_fingerprint = current;
+                    // 同一路径可能已归属另一 pattern，不能复用旧 id 的解析结果。
+                    if self.project.patterns != project.patterns {
+                        self.fingerprints.clear();
+                    }
                     self.project = project;
                     self.base_project = self.project.clone();
                     // 外部写入的工程是权威来源；旧的工程快照不能安全回退。
                     self.project_history.clear();
                     // 外部 reload 会让进行中的拖拽原点失效。
                     self.playlist.drag = None;
-                    self.clamp_selection();
                     if self.renaming_channel.is_some_and(|id| {
                         !self.project.channels.iter().any(|channel| channel.id == id)
                     }) {
@@ -72,13 +87,7 @@ impl DawApp {
                         self.rename_needs_focus = false;
                     }
                     self.error = None;
-                    let changed = self.load_patterns();
-                    self.retarget_editor();
-                    self.apply_soundfont();
-                    self.engine.set_loop(self.project.loop_playback);
-                    self.apply_schedule();
-                    self.sync_editor_channels();
-                    self.sync_editor_from_changed(&changed);
+                    self.rebuild_after_project_change();
                 }
                 Err(err) => self.error = Some(err),
             }

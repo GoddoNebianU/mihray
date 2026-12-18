@@ -41,7 +41,7 @@ sleep 0.3
 # 03: Save As dialog.
 $X click 20 10
 sleep 0.3
-$X click 47 104
+$X click 47 136
 sleep 0.5
 shot 03-save-as
 $X click 1200 700
@@ -50,7 +50,7 @@ sleep 0.3
 # 04: Project Settings dialog.
 $X click 20 10
 sleep 0.3
-$X click 47 136
+$X click 47 164
 sleep 0.5
 shot 04-settings
 $X click 1200 700
@@ -59,7 +59,7 @@ sleep 0.3
 # 05: Export Audio dialog.
 $X click 20 10
 sleep 0.3
-$X click 47 164
+$X click 47 196
 sleep 0.5
 shot 05-export
 $X click 1200 700
@@ -204,7 +204,7 @@ sleep 0.8
 $X move 25 78
 $X click 20 10
 sleep 0.3
-$X click 47 208
+$X click 47 240
 sleep 0.8
 shot 15-welcome
 python3 "$QA_DIR/verify_shots.py" "$OUTDIR/00-project.png" "$OUTDIR/15-welcome.png"

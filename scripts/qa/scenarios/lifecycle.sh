@@ -14,7 +14,7 @@ $SHOT "$OUTDIR/00-project.png" "$OUTDIR/state.env"
 # File -> Close Project -> welcome state.
 $X click 20 10
 sleep 0.3
-$X click 47 208
+$X click 47 240
 sleep 0.8
 $SHOT "$OUTDIR/01-closed.png" "$OUTDIR/state.env"
 
